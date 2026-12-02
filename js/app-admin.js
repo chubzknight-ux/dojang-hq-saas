@@ -1169,10 +1169,10 @@ const V = {
 function buildNav() {
   if (__role === "superadmin" && !__club) {
     document.querySelector("nav").innerHTML =
-      `<div class="brand"><div>Dojang HQ<small>👑 Super Admin</small></div></div><button data-v="sa">🏢 ${T("Kelola Dojang Klien", "Client Dojangs")}</button><button data-v="pay">💰 ${T("Pembayaran", "Payments")}</button><button data-v="pan">📖 ${T("Panduan", "Guide")}</button><button data-v="upd">🚀 ${T("Update App (Semua Klien)", "Update App (All Clients)")}</button><button data-v="tlg">🧠 ${T("Log Teknis & Penyetelan", "Tech Log & Tuning")}</button><button id="logoutBtn" style="margin-top:auto;opacity:.8">🔒 ${T("Keluar", "Sign Out")}</button>`;
+      `<div class="brand"><div>Dojang HQ<small>👑 Super Admin</small></div></div><button data-v="sa">${ikon("sa")}<span>${T("Kelola Dojang Klien", "Client Dojangs")}</span></button><button data-v="pay">${ikon("pay")}<span>${T("Pembayaran", "Payments")}</span></button><button data-v="pan">${ikon("pan")}<span>${T("Panduan", "Guide")}</span></button><button data-v="upd">${ikon("upd")}<span>${T("Update App (Semua Klien)", "Update App (All Clients)")}</span></button><button data-v="tlg">${ikon("tlg")}<span>${T("Log Teknis & Penyetelan", "Tech Log & Tuning")}</span></button><button id="logoutBtn" style="margin-top:auto;opacity:.8">${ikon("lock")}<span>${T("Keluar", "Sign Out")}</span></button>`;
     const mb = document.getElementById("mbar");
     if (mb)
-      mb.innerHTML = `<button type="button" data-v="sa"><span aria-hidden="true">🏢</span><small>${T("Klien", "Clients")}</small></button><button type="button" data-v="pay"><span aria-hidden="true">💰</span><small>${T("Bayar", "Pay")}</small></button><button type="button" data-v="upd"><span aria-hidden="true">🚀</span><small>Update</small></button><button type="button" id="mMore" aria-controls="mainNav"><span aria-hidden="true">☰</span><small>${T("Lainnya", "More")}</small></button>`;
+      mb.innerHTML = `<button type="button" data-v="sa"><span aria-hidden="true">${ikon("sa", 22)}</span><small>${T("Klien", "Clients")}</small></button><button type="button" data-v="pay"><span aria-hidden="true">${ikon("pay", 22)}</span><small>${T("Bayar", "Pay")}</small></button><button type="button" data-v="upd"><span aria-hidden="true">${ikon("upd", 22)}</span><small>Update</small></button><button type="button" id="mMore" aria-controls="mainNav"><span aria-hidden="true">${ikon("menu", 22)}</span><small>${T("Lainnya", "More")}</small></button>`;
     document.getElementById("logoutBtn").onclick = () => {
       localStorage.removeItem("dojang_pin");
       localStorage.removeItem("dojang_atok");
@@ -1189,22 +1189,22 @@ function buildNav() {
   }
   const lu = getLogoUri();
   const NV = [
-    ["dash", "🥋 " + T("Dashboard", "Dashboard")],
-    ["mur", "👥 " + T("Murid", "Students")],
-    ["pel", "🎖️ " + T("Pelatih", "Coaches")],
-    ["abs", "✅ " + T("Absensi", "Attendance")],
-    ["tc", "🏅 " + T("Latihan TC", "TC Training")],
-    ["pen", "📝 " + T("Penilaian", "Evaluations")],
-    ["ana", "🎥 " + T("Analisa Video", "Video Analysis")],
-    ["iur", "💳 " + T("Iuran", "Tuition")],
-    ["uji", "🥇 " + T("Ujian sabuk", "Belt Test")],
-    ["lap", "📊 " + T("Laporan murid", "Student Report")],
-    ["rkp", "📈 " + T("Ringkasan bulanan", "Monthly Summary")],
-    ["jad", "📅 " + T("Jadwal & Unit", "Schedule & Units")],
-    ["umum", "📢 " + T("Pengumuman", "Announcements")],
-    ["pan", "📖 " + T("Panduan", "Guide")],
-    ["lgn", "🧾 " + T("Langganan", "Subscription")],
-    ["dat", "💾 " + T("Data", "Data & Backup")],
+    ["dash", T("Dashboard", "Dashboard")],
+    ["mur", T("Murid", "Students")],
+    ["pel", T("Pelatih", "Coaches")],
+    ["abs", T("Absensi", "Attendance")],
+    ["tc", T("Latihan TC", "TC Training")],
+    ["pen", T("Penilaian", "Evaluations")],
+    ["ana", T("Analisa Video", "Video Analysis")],
+    ["iur", T("Iuran", "Tuition")],
+    ["uji", T("Ujian sabuk", "Belt Test")],
+    ["lap", T("Laporan murid", "Student Report")],
+    ["rkp", T("Ringkasan bulanan", "Monthly Summary")],
+    ["jad", T("Jadwal & Unit", "Schedule & Units")],
+    ["umum", T("Pengumuman", "Announcements")],
+    ["pan", T("Panduan", "Guide")],
+    ["lgn", T("Langganan", "Subscription")],
+    ["dat", T("Data", "Data & Backup")],
   ];
   document.querySelector("nav").innerHTML =
     `<div class="brand"><div class="brand-wrap"><img id="navLogoImg" class="brand-logo" src="${lu}" style="${lu ? "" : "display:none"}" alt="${CNE()}"><div>Dojang HQ<small>${CNE()}</small></div></div></div>` +
@@ -1226,8 +1226,8 @@ function buildNav() {
               its
                 .map((k) =>
                   k === "champ"
-                    ? `<button type="button" data-champ="1">🏆 Champion (PR)</button>`
-                    : `<button data-v="${k}">${nvm.get(k)}</button>`,
+                    ? `<button type="button" data-champ="1">${ikon("champ")}<span>Champion (PR)</span></button>`
+                    : `<button data-v="${k}">${ikon(k)}<span>${nvm.get(k)}</span></button>`,
                 )
                 .join("")
           : "";
@@ -1235,8 +1235,8 @@ function buildNav() {
     })() +
     (ROLE === "owner"
       ? ""
-      : `<div style="padding:10px 14px;font-size:12.5px;color:#cfd6ff;opacity:.85">👤 ${esc(WHO)} · ${T("Pelatih", "Coach")}</div><button id="pwBtn" style="opacity:.75">🔑 ${T("Ganti kata sandi", "Change password")}</button>`) +
-    `<button id="logoutBtn" style="margin-top:auto;opacity:.75">🔒 ${T("Kunci / Keluar", "Lock / Sign Out")}</button>`;
+      : `<div style="padding:10px 14px;font-size:12.5px;color:#cfd6ff;opacity:.85">👤 ${esc(WHO)} · ${T("Pelatih", "Coach")}</div><button id="pwBtn" style="opacity:.75">${ikon("key")}<span>${T("Ganti kata sandi", "Change password")}</span></button>`) +
+    `<button id="logoutBtn" style="margin-top:auto;opacity:.75">${ikon("lock")}<span>${T("Kunci / Keluar", "Lock / Sign Out")}</span></button>`;
   document.getElementById("unitSel").onchange = (e) => {
     curUnit = e.target.value;
     localStorage.setItem("dojang_unit", curUnit);
@@ -1247,17 +1247,17 @@ function buildNav() {
     const mb = document.getElementById("mbar");
     if (mb) {
       const MB = [
-        ["dash", "🥋", T("Dashboard", "Dashboard")],
-        ["abs", "✅", T("Absensi", "Attendance")],
-        ["pen", "📝", T("Penilaian", "Evaluate")],
-        ["mur", "👥", T("Murid", "Students")],
+        ["dash", ikon("dash", 22), T("Dashboard", "Dashboard")],
+        ["abs", ikon("abs", 22), T("Absensi", "Attendance")],
+        ["pen", ikon("pen", 22), T("Penilaian", "Evaluate")],
+        ["mur", ikon("mur", 22), T("Murid", "Students")],
       ];
       mb.innerHTML =
         MB.map(
           (x) =>
             `<button type="button" data-v="${x[0]}" aria-label="${x[2]}"><span aria-hidden="true">${x[1]}</span><small>${x[2]}</small></button>`,
         ).join("") +
-        `<button type="button" id="mMore" aria-expanded="${document.body.classList.contains("msheet")}" aria-controls="mainNav"><span aria-hidden="true">☰</span><small>${T("Lainnya", "More")}</small></button>`;
+        `<button type="button" id="mMore" aria-expanded="${document.body.classList.contains("msheet")}" aria-controls="mainNav"><span aria-hidden="true">${ikon("menu", 22)}</span><small>${T("Lainnya", "More")}</small></button>`;
     }
   }
   document.getElementById("logoutBtn").onclick = () => {

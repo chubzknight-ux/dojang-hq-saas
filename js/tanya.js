@@ -63,7 +63,8 @@ body.standalone-portal:not(.pg-guide):has(#pgFab) #tq-btn{bottom:calc(64px + env
 :root[data-theme="dark"] .tq-form button{color:#0F1220}
 .tq-form button:disabled{opacity:.45;cursor:not-allowed}
 .tq-foot{padding:0 14px 8px;font-size:11px;color:var(--mu,#5B6177)}
-body.tq-open #appVer{display:none}`;
+body.tq-open #appVer{display:none}
+body:has([data-tanya]) #tq-btn{display:none}`;
 
   const ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg>';
   let log = [], busy = false, lastRole = "", btn, panel;
@@ -97,7 +98,7 @@ body.tq-open #appVer{display:none}`;
     panel.classList.add("on"); btn.style.display = "none"; document.body.classList.add("tq-open");
     const ta = panel.querySelector("textarea"); if (ta && !matchMedia("(max-width:560px)").matches) ta.focus();
   }
-  function close() { panel.classList.remove("on"); btn.style.display = ""; document.body.classList.remove("tq-open"); btn.focus(); }
+  function close() { panel.classList.remove("on"); btn.style.display = ""; document.body.classList.remove("tq-open"); const t = document.querySelector("[data-tanya]"); (t || btn).focus(); }
 
   function sub(role) {
     return ({ admin: T("Data klub Anda · hanya membaca", "Your club data · read-only"), pelatih: T("Murid di unit Anda · hanya membaca", "Students in your units · read-only"), ortu: T("Data anak Anda · hanya membaca", "Your child's data · read-only"), superadmin: T("Data klien platform", "Platform client data"), tamu: T("Bantuan cara pakai aplikasi", "Help using the app") })[role];
@@ -144,5 +145,7 @@ body.tq-open #appVer{display:none}`;
   function boot() { mount(); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
   document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-setlang]")) setTimeout(() => { labels(); if (panel && panel.classList.contains("on")) render(); }, 0); });
+  // tombol "Tanya" di bar atas halaman (lihat tanyaBtnHtml di js/app-core.js)
+  document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-tanya]")) { e.preventDefault(); mount(); open(); } });
   window.__tanyaOpen = q => { mount(); open(); if (q) send(q); };
 })();

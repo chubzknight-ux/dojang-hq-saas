@@ -1727,3 +1727,72 @@ body.standalone-portal .site-foot {
 body.standalone-portal:not(.pg-guide) #pgFab {
   display: inline-block;
 }
+
+/* ===== Tampilan 2026: ikon garis di menu, tombol Tanya di bar atas, rapikan detail kecil ===== */
+.ik {
+  flex: none;
+  display: block;
+}
+nav button .ik {
+  opacity: 0.78;
+  transition: opacity 0.15s;
+}
+nav button:hover .ik,
+nav button[aria-current="true"] .ik {
+  opacity: 1;
+}
+nav button[aria-current="true"] .ik {
+  color: #c8102e;
+}
+nav button[aria-current="true"] {
+  box-shadow: 0 6px 16px -8px rgba(0, 0, 0, 0.55);
+}
+nav button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#mbar button > span {
+  display: grid;
+  place-items: center;
+  height: 22px;
+}
+#mbar button[aria-current="true"] .ik {
+  color: #c8102e;
+}
+.tq-top {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px 0 11px;
+  border-radius: 999px;
+  background: var(--sf);
+  border: 1px solid var(--ln);
+  color: var(--bl);
+  font: 700 13px/1 Barlow, system-ui, sans-serif;
+  box-shadow: 0 2px 8px rgba(20, 24, 43, 0.08);
+  transition: background 0.15s;
+}
+.tq-top:hover {
+  background: var(--tint);
+}
+.tq-top:focus-visible {
+  outline: 2px solid var(--bl);
+  outline-offset: 2px;
+}
+@media (max-width: 760px) {
+  .hud .tq-top span {
+    display: none;
+  }
+  .hud .tq-top {
+    padding: 0 9px;
+  }
+}
+details.rmenu {
+  border: 0;
+  padding: 0;
+}

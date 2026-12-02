@@ -1317,9 +1317,42 @@ function fmtEvalNote(val) {
   if (!good.length) good.push(T("Terus semangat berlatih! 💪", "Keep up the great training! 💪"));
   return `<div class="an-note"><div class="an-head"><span class="an-tag">🎥 ${T("Analisa Video", "Video analysis")}</span>${mode ? `<span>· ${mode}</span>` : ""}${an.cnt > 1 ? `<span>· ${an.cnt} video</span>` : ""}</div>${sec("soft-good", "🌟", T("Sudah baik", "Doing well"), good)}${sec("soft-grow", "🌱", an.src === "cloud" ? T("Saran latihan", "Training tips") : T("Perlu dilatih", "To work on"), grow)}${det.length ? `<details class="soft-d"><summary>${T("Lihat detail teknis", "See technical details")}</summary><div>${esc(det.join(" · "))}</div></details>` : ""}<div class="an-foot">${T("Estimasi otomatis, bukan penilaian resmi.", "Automatic estimate, not an official assessment.")}</div></div>`;
 }
+// ===== Ikon garis (SVG) untuk menu: seragam di semua HP, tidak bergantung emoji =====
+const IKON = {
+  dash: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  abs: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>',
+  tc: '<path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-8.5z"/>',
+  pen: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/>',
+  mur: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',
+  lap: '<path d="M3 21h18M7 17v-5M12 17V6M17 17v-8"/>',
+  uji: '<circle cx="12" cy="9" r="6"/><path d="m8.5 14-1.5 7 5-3 5 3-1.5-7"/>',
+  ana: '<rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/>',
+  champ: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4v1a4 4 0 0 0 4 4M16 6h4v1a4 4 0 0 1-4 4M12 13v4M8 21h8M9 17h6"/>',
+  iur: '<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M21 9h-5a3 3 0 0 0 0 6h5z"/>',
+  rkp: '<path d="m3 17 6-6 4 4 8-8M15 7h6v6"/>',
+  jad: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  pel: '<circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 11l2 2 4-4"/>',
+  umum: '<path d="M3 11v2a1 1 0 0 0 1 1h3l6 4V6L7 10H4a1 1 0 0 0-1 1zM17 8a5 5 0 0 1 0 8"/>',
+  dat: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  lgn: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h4"/>',
+  pan: '<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2zM22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>',
+  sa: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+  pay: '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>',
+  upd: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
+  tlg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M15 8l2 2"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/>',
+};
+const ikon = (n, size = 20) =>
+  `<svg class="ik" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IKON[n] || ""}</svg>`;
+// Tombol "Tanya" (chatbot, js/tanya.js) di bar atas, di samping pilihan bahasa
+const tanyaBtnHtml = () =>
+  `<button type="button" class="tq-top" data-tanya aria-label="${T("Buka Tanya Dojang (asisten)", "Open Ask Dojang (assistant)")}">${ikon("chat", 17)}<span>${T("Tanya", "Ask")}</span></button>`;
 function langBarHtml(inline) {
   const pill = `<div class="lang-pill" role="group" aria-label="Language"><span class="gl">${GLOBE_SVG}</span><button type="button" data-setlang="id" aria-pressed="${!isEN()}">ID</button><button type="button" data-setlang="en" aria-pressed="${isEN()}">EN</button></div>`;
-  return inline ? pill : `<div class="top-util">${pill}</div>`;
+  return inline ? tanyaBtnHtml() + pill : `<div class="top-util">${tanyaBtnHtml()}${pill}</div>`;
 }
 
 // "Kunci" pengirim ulasan: ID portal murid kalau ada, selain itu token acak yang disimpan di perangkat.
