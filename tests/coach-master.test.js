@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const html = require("./_src.js").appSource();   // index.html + js/*.js
 const m = html.match(/\/\/ ==COACH-START==[\s\S]*?\/\/ ==COACH-END==/);
 assert.ok(m, "blok COACH tidak ditemukan di index.html / js/");
-const dayRx = html.match(/const DAY_RX=.*;/);
+const dayRx = html.match(/const DAY_RX\s*=[\s\S]*?\];/);
 assert.ok(dayRx, "DAY_RX tidak ditemukan di index.html / js/");
 const ctx = {};
 vm.createContext(ctx);
