@@ -20,7 +20,7 @@ if (variant === "saas") {
 const api = path.join(repo, "functions/api");
 const mods = {};
 const load = async n => mods[n] || (mods[n] = await import(pathToFileURL(path.join(api, n + ".js")).href));
-const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".webm": "video/webm" };
+const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".webm": "video/webm" };
 
 http.createServer(async (req, res) => {
   try {

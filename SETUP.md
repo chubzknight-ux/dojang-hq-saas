@@ -99,6 +99,23 @@ Payment gateway sengaja belum dipasang. Alurnya:
 
 Data: koleksi `invoices` (tagihan) dan `billing_settings` (pengaturan) tidak ikut sinkron data klub dan tidak bisa diubah lewat API umum. Konfirmasi dua kali tidak memperpanjang dua kali.
 
+## 🗂️ Susunan kode aplikasi web
+Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
+
+| Berkas | Isi |
+|---|---|
+| `index.html` | Kerangka halaman (layar masuk, menu), memuat berkas di bawah |
+| `css/app.css` | Gaya utama |
+| `js/app-core.js` | Inti: bahasa, sabuk, logo, fungsi bantu, halaman Panduan & Bayar langganan |
+| `js/app-admin.js` | Aplikasi admin klub, pelatih (login), dan Super Admin |
+| `js/app-portal.js` | Portal Orang Tua (`?portal=`) |
+| `js/app-profil-pelatih.js` | Profil & ulasan publik pelatih (`?profil_pelatih=`) |
+| `js/app-pelatih-publik.js` | Tampilan pelatih lama tanpa login (`?pelatih=1`) |
+| `js/tanya.js` | Chatbot Tanya Dojang |
+| `champion.html` | Aplikasi Champion (terpisah) |
+
+`index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin). **Setiap mengubah berkas di `css/` atau `js/`, naikkan angka `?v=` di `index.html`** (dan angka versi `appVer` di bagian bawah) supaya HP langsung memakai versi baru. Service worker (`sw.js`) mengambil `js/` dan `css/` dari jaringan dulu, dengan salinan untuk dipakai saat offline.
+
 ## 🧪 Menjalankan test
 Test memakai API asli dengan database SQLite di memori (tanpa Cloudflare, tanpa internet). Butuh Node 22.5+.
 
@@ -153,6 +170,6 @@ Tombol **💬 Tanya** di pojok kanan bawah: asisten yang menjawab pertanyaan ten
 ## 🧠 Log teknis & penyetelan otomatis (Analisa Video)
 - Tiap analisa video mengirim log anonim ke `/api/techlog`: angka titik tubuh (13 titik, tanpa gambar, nama, atau ID murid), penyebab frame ditolak, dan hasil analisa. Error aplikasi (maks. 5 per sesi) juga dicatat. Kamera live hanya mengirim ringkasan.
 - Menu Super Admin **🧠 Log Teknis & Penyetelan**: satu klik **Pelajari log & setel otomatis** menguji ulang rekaman di log dengan berbagai ambang penyaring, memilih ambang terbaik dalam batas aman, menerapkannya ke semua klien, lalu menghapus log yang sudah dipakai. **Kembalikan setelan sebelumnya** membatalkannya.
-- Batas aman (`BOUNDS` di `functions/api/techlog.js` = `PG_BOUNDS` di `index.html`) menjaga supaya kerangka di benda tetap tertolak. Laporan "kerangka di benda" dari pelatih membuat ambang dikencangkan kembali, bukan dilonggarkan.
+- Batas aman (`BOUNDS` di `functions/api/techlog.js` = `PG_BOUNDS` di `js/app-admin.js`) menjaga supaya kerangka di benda tetap tertolak. Laporan "kerangka di benda" dari pelatih membuat ambang dikencangkan kembali, bukan dilonggarkan.
 - Error kode tidak bisa diperbaiki otomatis: pakai **Salin ringkasan untuk Claude**, lalu tempel ke sesi Claude.
 - Log disimpan maks. 60 hari (dan maks. 400 log terbaru). Koleksi `techlog` dan `pose_cfg` tidak ikut sinkron data klub dan tidak bisa diubah lewat API umum.

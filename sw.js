@@ -2,10 +2,12 @@
 // - Halaman (index.html): ambil dari jaringan dulu; bila sinyal lambat (>3,5 dtk) atau offline, pakai salinan tersimpan.
 //   Semua tautan (?portal=..., ?pelatih=1, dst.) memakai SATU salinan index.html, jadi cache tidak membengkak.
 // - Champion (/champion) punya salinan sendiri.
+// - Kode aplikasi (/js/, /css/): ambil dari jaringan dulu (selalu versi terbaru), salinan disimpan per nama file
+//   (tanpa ?v=) supaya tetap jalan saat offline dan cache tidak menumpuk versi lama.
 // - Ikon & font: dari cache dulu (jarang berubah), diperbarui diam-diam di belakang.
 // - /api/ tidak pernah di-cache (data selalu langsung dari server).
-const CACHE = "dojang-v11";
-const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png"];
+const CACHE = "dojang-v12";
+const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/css/app.css", "/js/app-core.js", "/js/app-admin.js", "/js/tanya.js"];
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
 self.addEventListener("install", e => {
@@ -61,6 +63,10 @@ self.addEventListener("fetch", e => {
       return;
     }
     if (u.pathname === "/sw.js") return;
+    if (u.pathname.startsWith("/js/") || u.pathname.startsWith("/css/")) {
+      e.respondWith(pageFirst(req, u.pathname));
+      return;
+    }
     if (u.pathname.startsWith("/panduan/")) return;   // video panduan: biarkan browser memutar langsung (butuh Range)
     e.respondWith(cacheFirst(req));
     return;

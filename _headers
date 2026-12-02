@@ -28,3 +28,7 @@
   Cache-Control: no-cache
 /champion.webmanifest
   Cache-Control: public, max-age=86400
+/js/*
+  Cache-Control: no-cache
+/css/*
+  Cache-Control: no-cache

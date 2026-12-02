@@ -9,7 +9,7 @@ import { userFromToken, hitLimit } from "./staff.js";
 const KEEP_MS = 60 * 864e5;
 const MAX_BODY = 120 * 1024;
 const MAX_LOGS = 400;
-// Batas aman penyetelan (sama dengan PG_BOUNDS di index.html). Di luar batas ini penyaring bisa meloloskan kerangka di benda.
+// Batas aman penyetelan (sama dengan PG_BOUNDS di js/app-admin.js). Di luar batas ini penyaring bisa meloloskan kerangka di benda.
 export const BOUNDS = {
   meanV: [0.5, 0.65], meanVBack: [0.45, 0.55], coreV: [0.4, 0.55], legV: [0.4, 0.55],
   minTorsoH: [0.04, 0.07], minBodyH: [0.15, 0.22], confN: [6, 10]
