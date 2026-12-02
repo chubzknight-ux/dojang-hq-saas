@@ -29,6 +29,7 @@
 #tq-btn:hover{filter:brightness(1.08)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #tq-btn{color:#0F1220}}
 :root[data-theme="dark"] #tq-btn{color:#0F1220}
+body.standalone-portal:not(.pg-guide):has(#pgFab) #tq-btn{bottom:calc(64px + env(safe-area-inset-bottom,0px))}
 @media (max-width:760px){body:not(.standalone-portal) #tq-btn{bottom:calc(80px + env(safe-area-inset-bottom,0px))}#tq-btn .tq-lbl{display:none}#tq-btn{padding:14px}}
 #tq-panel{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:9001;width:min(400px,calc(100vw - 32px));height:min(600px,calc(100dvh - 32px));display:none;flex-direction:column;background:var(--sf,#fff);color:var(--ink,#14182B);border:1px solid var(--ln,#DCDFE8);border-radius:16px;box-shadow:0 18px 50px rgba(13,20,48,.3);overflow:hidden;font:400 15px/1.5 Barlow,system-ui,sans-serif}
 #tq-panel.on{display:flex}
