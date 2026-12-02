@@ -8,9 +8,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+const html = require("./_src.js").appSource();   // index.html + js/*.js
 const m = html.match(/\/\/ ==POSE-GUARD-START==[\s\S]*?\/\/ ==POSE-GUARD-END==/);
-assert.ok(m, "blok POSE-GUARD tidak ditemukan di index.html");
+assert.ok(m, "blok POSE-GUARD tidak ditemukan di index.html / js/");
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(m[0] + "\nthis.G={plausible,plausibleWhy,poseConfirmer,poseConfirmSeq,poseDiag,poseDiagAdd,kinPt,poseN,PG,KIN};", ctx);

@@ -21,7 +21,7 @@ const go = async (p, v, after = 900) => { await tap(p, NAV(v), { after: 250 }); 
 S["01-masuk-dan-dashboard"] = async () => {
   const rc = await newRec(browser, { ...D });
   const p = rc.page;
-  await p.goto(base + "/"); await sleep(700);
+  await p.goto(base + "/?masuk=1"); await sleep(700);
   await cap(p, "Buka alamat aplikasi dojang Anda. Layar pembuka muncul sebentar saat memuat.", "LANGKAH 1", 2600);
   await p.waitForSelector("#pinInp");
   await cap(p, SAAS ? "Pilih tab “Kepala Pelatih / Admin”, lalu isi nama pengguna dan PIN" : "Pilih tab “Admin”, lalu ketik PIN admin", "LANGKAH 2", 1900);
@@ -270,7 +270,7 @@ if (SAAS) {
 S["07-super-admin-klien-dan-pembayaran"] = async () => {
   const rc = await newRec(browser, { ...D });
   const p = rc.page;
-  await p.goto(base + "/"); await p.waitForSelector("#usrInp"); await sleep(700);
+  await p.goto(base + "/?masuk=1"); await p.waitForSelector("#usrInp"); await sleep(700);
   await cap(p, "Pemilik platform masuk dengan akun Super Admin", "SUPER ADMIN", 2400);
   await typeIn(p, "#usrInp", "superadmin", { delay: 60 });
   await typeIn(p, "#pinInp", "demo-super-2026", { delay: 60 });

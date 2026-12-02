@@ -6,11 +6,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+const html = require("./_src.js").appSource();   // index.html + js/*.js
 const m = html.match(/\/\/ ==COACH-START==[\s\S]*?\/\/ ==COACH-END==/);
-assert.ok(m, "blok COACH tidak ditemukan di index.html");
-const dayRx = html.match(/const DAY_RX=.*;/);
-assert.ok(dayRx, "DAY_RX tidak ditemukan di index.html");
+assert.ok(m, "blok COACH tidak ditemukan di index.html / js/");
+const dayRx = html.match(/const DAY_RX\s*=[\s\S]*?\];/);
+assert.ok(dayRx, "DAY_RX tidak ditemukan di index.html / js/");
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(dayRx[0] + "\n" + m[0] + "\nthis.K={normN,clsSlots,clsClash};", ctx);

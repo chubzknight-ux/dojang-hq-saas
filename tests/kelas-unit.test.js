@@ -8,9 +8,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { pathToFileURL } = require("node:url");
 
-const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+const html = require("./_src.js").appSource();   // index.html + js/*.js
 const m = html.match(/\/\/ ==KELAS-START==[\s\S]*?\/\/ ==KELAS-END==/);
-assert.ok(m, "blok KELAS tidak ditemukan di index.html");
+assert.ok(m, "blok KELAS tidak ditemukan di index.html / js/");
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(m[0] + "\nthis.K={klsNext,KLS_LULUS};", ctx);

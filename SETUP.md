@@ -99,6 +99,23 @@ Payment gateway sengaja belum dipasang. Alurnya:
 
 Data: koleksi `invoices` (tagihan) dan `billing_settings` (pengaturan) tidak ikut sinkron data klub dan tidak bisa diubah lewat API umum. Konfirmasi dua kali tidak memperpanjang dua kali.
 
+## 🗂️ Susunan kode aplikasi web
+Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
+
+| Berkas | Isi |
+|---|---|
+| `index.html` | Kerangka halaman (layar masuk, menu), memuat berkas di bawah |
+| `css/app.css` | Gaya utama |
+| `js/app-core.js` | Inti: bahasa, sabuk, logo, fungsi bantu, halaman Panduan & Bayar langganan |
+| `js/app-admin.js` | Aplikasi admin klub, pelatih (login), dan Super Admin |
+| `js/app-portal.js` | Portal Orang Tua (`?portal=`) |
+| `js/app-profil-pelatih.js` | Profil & ulasan publik pelatih (`?profil_pelatih=`) |
+| `js/app-pelatih-publik.js` | Tampilan pelatih lama tanpa login (`?pelatih=1`) |
+| `js/tanya.js` | Chatbot Tanya Dojang |
+| `champion.html` | Aplikasi Champion (terpisah) |
+
+`index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin). **Setiap mengubah berkas di `css/` atau `js/`, naikkan angka `?v=` di `index.html`** (dan angka versi `appVer` di bagian bawah) supaya HP langsung memakai versi baru. Service worker (`sw.js`) mengambil `js/` dan `css/` dari jaringan dulu, dengan salinan untuk dipakai saat offline.
+
 ## 🧪 Menjalankan test
 Test memakai API asli dengan database SQLite di memori (tanpa Cloudflare, tanpa internet). Butuh Node 22.5+.
 
@@ -128,9 +145,39 @@ Video cara memakai fitur ada di folder `panduan/` (11 video, bahasa Indonesia) d
 | 08 | Perpanjang langganan |
 | 07 | Super Admin: klien & pembayaran |
 
+## 🏠 Halaman depan (`/beranda`)
+Halaman pemasaran untuk calon klien: fitur, tangkapan layar, harga, keamanan, tanya jawab.
+- Pengunjung yang membuka `/` **untuk pertama kali** di perangkatnya (belum pernah masuk, bukan aplikasi terpasang) diarahkan ke `/beranda`. Admin, pelatih, dan orang tua yang memakai tautan biasa (`?portal=`, `?pelatih=1`, dst.) tidak terpengaruh. Tombol **Masuk** membuka `/?masuk=1`.
+- **Harga diambil langsung** dari Super Admin → 💰 Pembayaran (paket, harga, diskon durasi), jadi tidak perlu mengubah halaman bila harga berubah.
+- **Isi nomor WhatsApp** di Super Admin → 💰 Pembayaran supaya tombol "Daftar via WhatsApp" muncul. Tanpa nomor, tombol mengarah ke video panduan.
+- Gambar ada di `img/beranda/` (tangkapan layar aplikasi dengan data contoh). Ambil ulang bila tampilan berubah.
+
+## 💬 Tanya Dojang (chatbot) — gratis
+Tombol bulat 💬 mengambang di pojok kanan bawah. **Bisa digeser** ke mana saja (menempel ke sisi kiri/kanan, posisinya diingat di HP itu) dan otomatis naik bila ada bar di bawahnya (menu bawah HP, bar Hadir di Absensi, tombol Panduan).
+
+| Siapa | Bisa bertanya tentang |
+|---|---|
+| Admin klub | Semua data klubnya: murid, kehadiran 30 hari, iuran & tunggakan (6 bulan), nilai, siap ujian, jadwal, pengumuman, Latihan TC |
+| Pelatih | Hanya murid di unitnya; tanpa iuran dan nomor WA |
+| Orang tua (Portal) | Hanya anaknya (setelah verifikasi nama anak): kehadiran, iuran, nilai, catatan pelatih, jadwal, pengumuman, TC |
+| Super Admin | Daftar klien: paket, masa aktif, jumlah murid |
+| Belum masuk | Hanya cara memakai aplikasi |
+
+**Tanpa biaya**, dalam tiga lapis:
+1. **Jawaban cepat langsung dari data (tanpa AI, tanpa kuota):** siapa yang belum bayar, siapa yang jarang hadir, siapa yang siap ujian, jadwal latihan, jumlah murid, pengumuman. Untuk orang tua: kehadiran anak, iuran, jadwal, status ujian. Ditandai "⚡ Langsung dari data".
+2. **Pertanyaan lain: Workers AI** (binding `AI`, kuota gratis harian Cloudflare, reset 07.00 WIB). Tanpa binding `AI`, lapis ini dilewati.
+3. **Bila AI tidak ada / kuota habis:** dijawab dari panduan cara pakai (pencarian kata kunci).
+
+Layanan AI berbayar **tidak pernah dipakai** kecuali Anda sengaja mengisi `CHAT_PROVIDER=claude` (pakai `ANTHROPIC_API_KEY`, model `CHAT_MODEL`, bawaan `claude-opus-5-5`) atau `CHAT_PROVIDER=gemini` (pakai `GEMINI_API_KEY`). Kunci yang sudah ada untuk Analisa Video tidak ikut terpakai oleh chatbot.
+
+- **Hanya membaca.** Chatbot tidak bisa mengubah data; bila diminta, ia menjelaskan langkahnya di aplikasi.
+- **Aman per klub:** data diambil lewat API yang sama dengan aplikasi (`/api/all`, `/api/staff`, `/api/portal`) memakai login pengguna itu sendiri, jadi cakupannya persis sama dengan yang ia lihat di aplikasi. Nomor WA tidak pernah dikirim ke layanan AI. Diuji di `tests/chat.test.js`.
+- Variabel opsional: `CHAT_DAILY_LIMIT` — pertanyaan ke AI per klub per hari (bawaan 60, supaya kuota gratis terbagi rata antar klub; jawaban cepat tidak dihitung), `CHAT_ANON_DAILY` — pertanyaan tanpa login per hari (bawaan 300), `CHAT_CF_MODEL` — model Workers AI.
+- Panduan yang dipakai chatbot ada di `functions/api/_help.js`; pola jawaban cepat di `quickAnswer` (`functions/api/chat.js`).
+
 ## 🧠 Log teknis & penyetelan otomatis (Analisa Video)
 - Tiap analisa video mengirim log anonim ke `/api/techlog`: angka titik tubuh (13 titik, tanpa gambar, nama, atau ID murid), penyebab frame ditolak, dan hasil analisa. Error aplikasi (maks. 5 per sesi) juga dicatat. Kamera live hanya mengirim ringkasan.
 - Menu Super Admin **🧠 Log Teknis & Penyetelan**: satu klik **Pelajari log & setel otomatis** menguji ulang rekaman di log dengan berbagai ambang penyaring, memilih ambang terbaik dalam batas aman, menerapkannya ke semua klien, lalu menghapus log yang sudah dipakai. **Kembalikan setelan sebelumnya** membatalkannya.
-- Batas aman (`BOUNDS` di `functions/api/techlog.js` = `PG_BOUNDS` di `index.html`) menjaga supaya kerangka di benda tetap tertolak. Laporan "kerangka di benda" dari pelatih membuat ambang dikencangkan kembali, bukan dilonggarkan.
+- Batas aman (`BOUNDS` di `functions/api/techlog.js` = `PG_BOUNDS` di `js/app-admin.js`) menjaga supaya kerangka di benda tetap tertolak. Laporan "kerangka di benda" dari pelatih membuat ambang dikencangkan kembali, bukan dilonggarkan.
 - Error kode tidak bisa diperbaiki otomatis: pakai **Salin ringkasan untuk Claude**, lalu tempel ke sesi Claude.
 - Log disimpan maks. 60 hari (dan maks. 400 log terbaru). Koleksi `techlog` dan `pose_cfg` tidak ikut sinkron data klub dan tidak bisa diubah lewat API umum.

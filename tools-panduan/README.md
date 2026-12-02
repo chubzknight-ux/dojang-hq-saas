@@ -16,4 +16,4 @@ for f in out/*.webm; do ffmpeg -i $f -c:v libvpx-vp9 -crf 38 -b:v 0 -an ${f%.web
 ```
 Untuk repo Dojang HQ pribadi pakai `hq` sebagai varian (skenario khusus SaaS dilewati). Hasil taruh di folder `panduan/` repo (nama berkas dipakai halaman Panduan).
 
-Daftar skenario ada di `record.mjs` (`S["nomor-nama"]`). Untuk video baru: tambahkan skenario di sana, lalu daftarkan di `GUIDES` pada `index.html` (nama berkas yang sama) supaya muncul di halaman Panduan.
+Daftar skenario ada di `record.mjs` (`S["nomor-nama"]`). Untuk video baru: tambahkan skenario di sana, lalu daftarkan di `GUIDES` pada `js/app-core.js` (nama berkas yang sama) supaya muncul di halaman Panduan.
