@@ -152,8 +152,8 @@ Halaman pemasaran untuk calon klien: fitur, tangkapan layar, harga, keamanan, ta
 - **Isi nomor WhatsApp** di Super Admin → 💰 Pembayaran supaya tombol "Daftar via WhatsApp" muncul. Tanpa nomor, tombol mengarah ke video panduan.
 - Gambar ada di `img/beranda/` (tangkapan layar aplikasi dengan data contoh). Ambil ulang bila tampilan berubah.
 
-## 💬 Tanya Dojang (chatbot)
-Tombol **💬 Tanya** di pojok kanan bawah: asisten yang menjawab pertanyaan tentang data di aplikasi dan cara memakainya.
+## 💬 Tanya Dojang (chatbot) — gratis
+Tombol bulat 💬 mengambang di pojok kanan bawah. **Bisa digeser** ke mana saja (menempel ke sisi kiri/kanan, posisinya diingat di HP itu) dan otomatis naik bila ada bar di bawahnya (menu bawah HP, bar Hadir di Absensi, tombol Panduan).
 
 | Siapa | Bisa bertanya tentang |
 |---|---|
@@ -163,16 +163,17 @@ Tombol **💬 Tanya** di pojok kanan bawah: asisten yang menjawab pertanyaan ten
 | Super Admin | Daftar klien: paket, masa aktif, jumlah murid |
 | Belum masuk | Hanya cara memakai aplikasi |
 
+**Tanpa biaya**, dalam tiga lapis:
+1. **Jawaban cepat langsung dari data (tanpa AI, tanpa kuota):** siapa yang belum bayar, siapa yang jarang hadir, siapa yang siap ujian, jadwal latihan, jumlah murid, pengumuman. Untuk orang tua: kehadiran anak, iuran, jadwal, status ujian. Ditandai "⚡ Langsung dari data".
+2. **Pertanyaan lain: Workers AI** (binding `AI`, kuota gratis harian Cloudflare, reset 07.00 WIB). Tanpa binding `AI`, lapis ini dilewati.
+3. **Bila AI tidak ada / kuota habis:** dijawab dari panduan cara pakai (pencarian kata kunci).
+
+Layanan AI berbayar **tidak pernah dipakai** kecuali Anda sengaja mengisi `CHAT_PROVIDER=claude` (pakai `ANTHROPIC_API_KEY`, model `CHAT_MODEL`, bawaan `claude-opus-5-5`) atau `CHAT_PROVIDER=gemini` (pakai `GEMINI_API_KEY`). Kunci yang sudah ada untuk Analisa Video tidak ikut terpakai oleh chatbot.
+
 - **Hanya membaca.** Chatbot tidak bisa mengubah data; bila diminta, ia menjelaskan langkahnya di aplikasi.
 - **Aman per klub:** data diambil lewat API yang sama dengan aplikasi (`/api/all`, `/api/staff`, `/api/portal`) memakai login pengguna itu sendiri, jadi cakupannya persis sama dengan yang ia lihat di aplikasi. Nomor WA tidak pernah dikirim ke layanan AI. Diuji di `tests/chat.test.js`.
-- **Layanan AI:** sama dengan Analisa Video (Workers AI `AI`, `ANTHROPIC_API_KEY`, atau `GEMINI_API_KEY`). Tanpa semuanya, chatbot tetap jalan dan menjawab dari panduan (pencarian kata kunci).
-- Variabel opsional:
-  - `CHAT_PROVIDER` — `cf` / `claude` / `gemini` (bawaan: ikut `ANALYZE_PROVIDER`, lalu yang tersedia)
-  - `CHAT_MODEL` — model Claude (bawaan `claude-opus-5-5`; isi `claude-haiku-5-5` untuk biaya jauh lebih murah), `CHAT_EFFORT` (bawaan `low`)
-  - `CHAT_CF_MODEL` — model Workers AI (bawaan sama dengan Analisa Video)
-  - `CHAT_DAILY_LIMIT` — pertanyaan per klub per hari (bawaan 150; orang tua ikut dihitung ke klubnya). Setelah habis, chatbot menjawab dari panduan.
-  - `CHAT_ANON_DAILY` — pertanyaan tanpa login per hari untuk seluruh aplikasi (bawaan 300)
-- Panduan yang dipakai chatbot ada di `functions/api/_help.js`. Perbarui bila menu atau alur aplikasi berubah.
+- Variabel opsional: `CHAT_DAILY_LIMIT` — pertanyaan ke AI per klub per hari (bawaan 60, supaya kuota gratis terbagi rata antar klub; jawaban cepat tidak dihitung), `CHAT_ANON_DAILY` — pertanyaan tanpa login per hari (bawaan 300), `CHAT_CF_MODEL` — model Workers AI.
+- Panduan yang dipakai chatbot ada di `functions/api/_help.js`; pola jawaban cepat di `quickAnswer` (`functions/api/chat.js`).
 
 ## 🧠 Log teknis & penyetelan otomatis (Analisa Video)
 - Tiap analisa video mengirim log anonim ke `/api/techlog`: angka titik tubuh (13 titik, tanpa gambar, nama, atau ID murid), penyebab frame ditolak, dan hasil analisa. Error aplikasi (maks. 5 per sesi) juga dicatat. Kamera live hanya mengirim ringkasan.

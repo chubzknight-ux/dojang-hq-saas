@@ -28,7 +28,7 @@ const ask = (w, headers, q, extra = {}) => w.call("POST", "/api/chat", { headers
 
 test("admin klub: AI melihat semua murid klubnya + iuran, tanpa klub lain & tanpa nomor WA", { skip }, async () => {
   const { w, G, sent } = await setup();
-  const r = await ask(w, G, "Siapa yang belum bayar iuran?");
+  const r = await ask(w, G, "Ringkas kondisi klub minggu ini");
   assert.equal(r.status, 200);
   assert.equal(r.body.reply, "Jawaban tiruan");
   const sys = lastSystem(sent);
@@ -46,7 +46,7 @@ test("pelatih: hanya murid di unitnya, tanpa iuran/tarif/WA", { skip }, async ()
   assert.equal(s.status, 200);
   const lg = await w.call("POST", "/api/staff", { body: { action: "login", club: "garuda", username: "budi", password: "rahasia123" } });
   assert.ok(lg.body.token);
-  const r = await ask(w, { "X-Dojang-Token": lg.body.token }, "Siapa yang jarang hadir?");
+  const r = await ask(w, { "X-Dojang-Token": lg.body.token }, "Ceritakan murid di unit saya");
   assert.equal(r.status, 200);
   const sys = lastSystem(sent);
   assert.ok(sys.includes("Alya Putri") && sys.includes("Nadia Wijaya"));
@@ -60,7 +60,7 @@ test("orang tua: hanya anaknya (dan nama saudara), wajib token portal yang cocok
   const v = await w.call("POST", "/api/portal", { body: { action: "verify", id: "alya-g", name: "Alya" } });
   assert.ok(v.body.token, JSON.stringify(v.body));
   const H = { "X-Portal-Token": v.body.token };
-  const r = await ask(w, H, "Berapa kali anak saya hadir?", { portal: "alya-g" });
+  const r = await ask(w, H, "Bagaimana perkembangan anak saya?", { portal: "alya-g" });
   assert.equal(r.status, 200);
   const sys = lastSystem(sent);
   assert.match(sys, /Anak: Alya Putri/);
@@ -70,7 +70,7 @@ test("orang tua: hanya anaknya (dan nama saudara), wajib token portal yang cocok
   const bad = await ask(w, H, "data", { portal: "kevin-g" });
   assert.equal(bad.status, 401);
   // tanpa token: tidak ada data klub
-  const anon = await ask(w, {}, "Berapa kali Alya hadir?", { portal: "alya-g" });
+  const anon = await ask(w, {}, "Ceritakan tentang Alya", { portal: "alya-g" });
   assert.equal(anon.status, 200);
   assert.ok(!lastSystem(sent).includes("Alya Putri"));
 });
@@ -121,4 +121,45 @@ test("paket publik untuk halaman depan: tanpa data klub, rekening, atau QRIS", {
   assert.ok(Array.isArray(r.body.plans) && r.body.plans.length >= 1);
   assert.ok(r.body.plans.every(p => p.name && p.price > 0));
   assert.deepEqual(Object.keys(r.body).sort(), ["contactWa", "discounts", "plans"]);
+});
+
+test("jawaban cepat tanpa AI: belum bayar, jarang hadir, jadwal, jumlah murid (tidak memakai kuota AI)", { skip }, async () => {
+  const { w, G, sent } = await setup({ AI: undefined });
+  const r = await ask(w, G, "siapa yang belum bayar iuran bulan ini?");
+  assert.equal(r.body.quick, true);
+  assert.match(r.body.reply, /Nadia Wijaya/);
+  assert.match(r.body.reply, /Kevin Santoso/);
+  assert.doesNotMatch(r.body.reply, /Alya Putri/);
+  const j = await ask(w, G, "siapa yang jarang hadir?");
+  assert.equal(j.body.quick, true);
+  assert.match(j.body.reply, /Nadia Wijaya[^\n]*hadir 0 dari 1/);
+  assert.doesNotMatch(j.body.reply, /Alya Putri/);
+  const n = await ask(w, G, "berapa jumlah murid?");
+  assert.match(n.body.reply, /Murid aktif: 3/);
+  // pertanyaan "cara ..." tetap ke panduan, bukan jawaban data
+  const h = await ask(w, G, "bagaimana cara bayar iuran?");
+  assert.notEqual(h.body.quick, true);
+  assert.equal(sent.length, 0);
+});
+
+test("jawaban cepat menghormati hak akses: pelatih tidak melihat iuran, orang tua hanya anaknya", { skip }, async () => {
+  const { w, G } = await setup();
+  await w.call("POST", "/api/staff", { headers: G, body: { action: "save", username: "budi", name: "Budi", password: "rahasia123", units: ["Utama"] } });
+  const lg = await w.call("POST", "/api/staff", { body: { action: "login", club: "garuda", username: "budi", password: "rahasia123" } });
+  const P = { "X-Dojang-Token": lg.body.token };
+  const pay = await ask(w, P, "siapa yang belum bayar?");
+  assert.match(pay.body.reply, /hanya bisa dilihat admin/);
+  const low = await ask(w, P, "siapa yang jarang hadir?");
+  assert.doesNotMatch(low.body.reply, /Kevin/);
+  const v = await w.call("POST", "/api/portal", { body: { action: "verify", id: "alya-g", name: "Alya" } });
+  const o = await ask(w, { "X-Portal-Token": v.body.token }, "berapa kali anak saya hadir?", { portal: "alya-g" });
+  assert.equal(o.body.quick, true);
+  assert.match(o.body.reply, /Alya Putri hadir 1x/);
+});
+
+test("bawaan gratis: layanan AI berbayar tidak dipakai kecuali CHAT_PROVIDER diisi", async () => {
+  const { chatProvider } = await import("../functions/api/_llm.js");
+  assert.equal(chatProvider({ ANTHROPIC_API_KEY: "x", GEMINI_API_KEY: "y" }), "");
+  assert.equal(chatProvider({ ANTHROPIC_API_KEY: "x", AI: {} }), "cf");
+  assert.equal(chatProvider({ ANTHROPIC_API_KEY: "x", CHAT_PROVIDER: "claude" }), "claude");
 });

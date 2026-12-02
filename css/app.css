@@ -1728,7 +1728,7 @@ body.standalone-portal:not(.pg-guide) #pgFab {
   display: inline-block;
 }
 
-/* ===== Tampilan 2026: ikon garis di menu, tombol Tanya di bar atas, rapikan detail kecil ===== */
+/* ===== Tampilan 2026: ikon garis di menu, rapikan detail kecil ===== */
 .ik {
   flex: none;
   display: block;
@@ -1759,38 +1759,6 @@ nav button > span {
 }
 #mbar button[aria-current="true"] .ik {
   color: #c8102e;
-}
-.tq-top {
-  all: unset;
-  box-sizing: border-box;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 13px 0 11px;
-  border-radius: 999px;
-  background: var(--sf);
-  border: 1px solid var(--ln);
-  color: var(--bl);
-  font: 700 13px/1 Barlow, system-ui, sans-serif;
-  box-shadow: 0 2px 8px rgba(20, 24, 43, 0.08);
-  transition: background 0.15s;
-}
-.tq-top:hover {
-  background: var(--tint);
-}
-.tq-top:focus-visible {
-  outline: 2px solid var(--bl);
-  outline-offset: 2px;
-}
-@media (max-width: 760px) {
-  .hud .tq-top span {
-    display: none;
-  }
-  .hud .tq-top {
-    padding: 0 9px;
-  }
 }
 details.rmenu {
   border: 0;

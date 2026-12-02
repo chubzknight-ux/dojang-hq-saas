@@ -24,13 +24,16 @@
   };
 
   const css = `
-#tq-btn{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:9000;display:flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:12px 16px;background:var(--bl,#1D3FA6);color:#fff;font:600 15px/1 Barlow,system-ui,sans-serif;box-shadow:0 8px 24px rgba(13,20,48,.28);cursor:pointer}
-#tq-btn svg{flex:none}
-#tq-btn:hover{filter:brightness(1.08)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #tq-btn{color:#0F1220}}
-:root[data-theme="dark"] #tq-btn{color:#0F1220}
-body.standalone-portal:not(.pg-guide):has(#pgFab) #tq-btn{bottom:calc(64px + env(safe-area-inset-bottom,0px))}
-@media (max-width:760px){body:not(.standalone-portal) #tq-btn{bottom:calc(80px + env(safe-area-inset-bottom,0px))}#tq-btn .tq-lbl{display:none}#tq-btn{padding:14px}}
+#tq-btn{position:fixed;right:16px;bottom:16px;z-index:9000;width:58px;height:58px;display:grid;place-items:center;border:0;border-radius:50%;padding:0;background:linear-gradient(135deg,#1D3FA6,#3860E0);color:#fff;box-shadow:0 10px 26px rgba(13,20,48,.35),0 0 0 3px rgba(255,255,255,.9);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;transition:bottom .2s ease,transform .15s ease}
+#tq-btn svg{width:27px;height:27px;pointer-events:none}
+#tq-btn:hover{transform:scale(1.06)}
+#tq-btn.drag{transition:none;cursor:grabbing;transform:scale(1.1);box-shadow:0 16px 34px rgba(13,20,48,.45),0 0 0 3px rgba(255,255,255,.9)}
+#tq-btn:focus-visible{outline:3px solid #F2B600;outline-offset:3px}
+#tq-btn .tq-tip{position:absolute;right:66px;top:50%;transform:translateY(-50%);background:#0E1430;color:#fff;font:600 13px/1 Barlow,system-ui,sans-serif;padding:7px 10px;border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s}
+#tq-btn.left .tq-tip{right:auto;left:66px}
+@media (hover:hover){#tq-btn:hover .tq-tip{opacity:1}}
+#tq-btn.drag .tq-tip{opacity:0}
+@media (prefers-reduced-motion:reduce){#tq-btn{transition:none}}
 #tq-panel{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:9001;width:min(400px,calc(100vw - 32px));height:min(600px,calc(100dvh - 32px));display:none;flex-direction:column;background:var(--sf,#fff);color:var(--ink,#14182B);border:1px solid var(--ln,#DCDFE8);border-radius:16px;box-shadow:0 18px 50px rgba(13,20,48,.3);overflow:hidden;font:400 15px/1.5 Barlow,system-ui,sans-serif}
 #tq-panel.on{display:flex}
 @media (max-width:560px){#tq-panel{right:0;left:0;bottom:0;width:100%;height:100dvh;border-radius:0;border:0;padding-top:env(safe-area-inset-top,0px)}}
@@ -64,7 +67,7 @@ body.standalone-portal:not(.pg-guide):has(#pgFab) #tq-btn{bottom:calc(64px + env
 .tq-form button:disabled{opacity:.45;cursor:not-allowed}
 .tq-foot{padding:0 14px 8px;font-size:11px;color:var(--mu,#5B6177)}
 body.tq-open #appVer{display:none}
-body:has([data-tanya]) #tq-btn{display:none}`;
+`;
 
   const ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg>';
   let log = [], busy = false, lastRole = "", btn, panel;
@@ -78,18 +81,75 @@ body:has([data-tanya]) #tq-btn{display:none}`;
     btn = document.createElement("button");
     btn.id = "tq-btn"; btn.type = "button";
     btn.setAttribute("aria-haspopup", "dialog");
-    btn.innerHTML = ICON + '<span class="tq-lbl"></span>';
-    btn.onclick = open;
+    btn.innerHTML = ICON + '<span class="tq-tip"></span>';
+    dragInit();
     panel = document.createElement("div");
     panel.id = "tq-panel"; panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "false");
     document.body.appendChild(btn); document.body.appendChild(panel);
+    place(); setInterval(place, 600);
+    addEventListener("resize", place); addEventListener("scroll", place, { passive: true });
     document.addEventListener("keydown", e => { if (e.key === "Escape" && panel.classList.contains("on")) close(); });
     labels();
   }
   function labels() {
     if (!btn) return;
-    btn.querySelector(".tq-lbl").textContent = T("Tanya", "Ask");
+    btn.querySelector(".tq-tip").textContent = T("Tanya Dojang · geser untuk memindah", "Ask Dojang · drag to move");
     btn.setAttribute("aria-label", T("Buka Tanya Dojang (asisten)", "Open Ask Dojang (assistant)"));
+  }
+  // ===== Tombol mengambang: bisa digeser, menempel ke sisi kiri/kanan, posisi diingat, menghindari bar bawah =====
+  const SIZE = 58, GAP = 16, POS_KEY = "tanya_pos";
+  const OBST = ["#mbar", ".stickybar", "#pgFab", "#undoToast.on", "#pwaInstall"];
+  let pos = (() => { try { const p = JSON.parse(localStorage.getItem(POS_KEY) || "null"); if (p && (p.side === "l" || p.side === "r") && p.b >= 0) return p; } catch (e) { /* bawaan */ } return { side: "r", b: GAP }; })();
+  let dragging = false;
+  function place() {
+    if (!btn || dragging || btn.style.display === "none") return;
+    const vh = innerHeight, x0 = pos.side === "r" ? innerWidth - GAP - SIZE : GAP, x1 = x0 + SIZE;
+    let b = Math.max(GAP, pos.b);
+    // bar/tombol lain di bagian bawah layar yang beririsan dengan tombol: naikkan tombol di atasnya
+    for (let i = 0; i < 3; i++) {
+      let lift = b;
+      for (const sel of OBST) document.querySelectorAll(sel).forEach(el => {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || r.right < x0 - 4 || r.left > x1 + 4 || r.top < vh * 0.45) return;
+        const top = vh - b - SIZE, bottom = vh - b;
+        if (r.bottom < top - 4 || r.top > bottom + 4) return;
+        lift = Math.max(lift, vh - r.top + 10);
+      });
+      if (lift === b) break;
+      b = lift;
+    }
+    b = Math.min(b, vh - SIZE - GAP);
+    btn.style.top = ""; btn.style.bottom = b + "px";
+    btn.style.right = pos.side === "r" ? GAP + "px" : "auto"; btn.style.left = pos.side === "l" ? GAP + "px" : "auto";
+    btn.classList.toggle("left", pos.side === "l");
+  }
+  function dragInit() {
+    let sx = 0, sy = 0, ox = 0, oy = 0, moved = false, pid = null;
+    btn.addEventListener("pointerdown", e => {
+      if (e.button) return;
+      pid = e.pointerId; sx = e.clientX; sy = e.clientY; moved = false;
+      const r = btn.getBoundingClientRect(); ox = sx - r.left; oy = sy - r.top;
+      btn.setPointerCapture(pid);
+    });
+    btn.addEventListener("pointermove", e => {
+      if (e.pointerId !== pid) return;
+      if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) < 8) return;
+      moved = true; dragging = true; btn.classList.add("drag");
+      const x = Math.min(innerWidth - SIZE - 4, Math.max(4, e.clientX - ox)), y = Math.min(innerHeight - SIZE - 4, Math.max(4, e.clientY - oy));
+      btn.style.left = x + "px"; btn.style.top = y + "px"; btn.style.right = "auto"; btn.style.bottom = "auto";
+    });
+    const end = e => {
+      if (e.pointerId !== pid) return;
+      pid = null;
+      if (!moved) { open(); return; }
+      const r = btn.getBoundingClientRect();
+      pos = { side: r.left + SIZE / 2 < innerWidth / 2 ? "l" : "r", b: Math.round(innerHeight - r.bottom) };
+      try { localStorage.setItem(POS_KEY, JSON.stringify(pos)); } catch (er) { /* abaikan */ }
+      dragging = false; btn.classList.remove("drag"); place();
+    };
+    btn.addEventListener("pointerup", end);
+    btn.addEventListener("pointercancel", end);
+    btn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   }
   function open() {
     const c = ctx();
@@ -98,7 +158,7 @@ body:has([data-tanya]) #tq-btn{display:none}`;
     panel.classList.add("on"); btn.style.display = "none"; document.body.classList.add("tq-open");
     const ta = panel.querySelector("textarea"); if (ta && !matchMedia("(max-width:560px)").matches) ta.focus();
   }
-  function close() { panel.classList.remove("on"); btn.style.display = ""; document.body.classList.remove("tq-open"); const t = document.querySelector("[data-tanya]"); (t || btn).focus(); }
+  function close() { panel.classList.remove("on"); btn.style.display = ""; document.body.classList.remove("tq-open"); btn.focus(); place(); }
 
   function sub(role) {
     return ({ admin: T("Data klub Anda · hanya membaca", "Your club data · read-only"), pelatih: T("Murid di unit Anda · hanya membaca", "Students in your units · read-only"), ortu: T("Data anak Anda · hanya membaca", "Your child's data · read-only"), superadmin: T("Data klien platform", "Platform client data"), tamu: T("Bantuan cara pakai aplikasi", "Help using the app") })[role];
@@ -108,7 +168,7 @@ body:has([data-tanya]) #tq-btn{display:none}`;
     const intro = log.length ? "" : `<div class="tq-intro">${esc(role === "tamu" ? T("Halo! Saya bisa membantu cara memakai Dojang HQ. Masuk dulu untuk bertanya tentang data klub atau anak Anda.", "Hi! I can help you use Dojang HQ. Sign in to ask about your club or child.") : T("Halo! Tanyakan apa saja tentang data di aplikasi ini. Saya hanya membaca data, tidak mengubahnya.", "Hi! Ask anything about the data in this app. I only read data, never change it."))}</div><div class="tq-sug">${(SUGGEST[role] || SUGGEST.tamu).map(s => `<button type="button" data-q="${esc(T(s[0], s[1]))}">${esc(T(s[0], s[1]))}</button>`).join("")}</div>`;
     panel.setAttribute("aria-label", "Tanya Dojang");
     panel.innerHTML = `<div class="tq-head">${ICON}<div><b>${T("Tanya Dojang", "Ask Dojang")}</b><small>${esc(sub(role))}</small></div><span class="tq-sp"></span>${log.length ? `<button type="button" class="tq-x" data-act="new" title="${T("Percakapan baru", "New chat")}" aria-label="${T("Percakapan baru", "New chat")}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg></button>` : ""}<button type="button" class="tq-x" data-act="close" aria-label="${T("Tutup", "Close")}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
-<div class="tq-log" aria-live="polite">${intro}${log.map(m => `<div class="tq-m ${m.role === "user" ? "u" : m.err ? "a err" : "a"}">${esc(m.content)}${m.offline ? `<span class="tq-note">${T("Jawaban dari panduan (tanpa AI)", "Answer from the guide (no AI)")}</span>` : ""}</div>`).join("")}${busy ? `<div class="tq-m a tq-dots" aria-label="${T("Sedang menjawab", "Answering")}"><span></span><span></span><span></span></div>` : ""}</div>
+<div class="tq-log" aria-live="polite">${intro}${log.map(m => `<div class="tq-m ${m.role === "user" ? "u" : m.err ? "a err" : "a"}">${esc(m.content)}${m.offline ? `<span class="tq-note">${T("Jawaban dari panduan (tanpa AI)", "Answer from the guide (no AI)")}</span>` : m.quick ? `<span class="tq-note">${T("⚡ Langsung dari data", "⚡ Straight from your data")}</span>` : ""}</div>`).join("")}${busy ? `<div class="tq-m a tq-dots" aria-label="${T("Sedang menjawab", "Answering")}"><span></span><span></span><span></span></div>` : ""}</div>
 <form class="tq-form"><textarea rows="1" maxlength="1500" placeholder="${T("Tulis pertanyaan…", "Type a question…")}" aria-label="${T("Pertanyaan", "Question")}"></textarea><button type="submit" ${busy ? "disabled" : ""}>${T("Kirim", "Send")}</button></form>
 <div class="tq-foot">${T("Jawaban AI bisa keliru. Cek lagi di menu terkait sebelum mengambil keputusan.", "AI answers can be wrong. Double-check in the app before deciding.")}</div>`;
     const lg = panel.querySelector(".tq-log"); lg.scrollTop = lg.scrollHeight;
@@ -127,16 +187,16 @@ body:has([data-tanya]) #tq-btn{display:none}`;
     if (c.role !== lastRole) { lastRole = c.role; log = load(c.role); }
     log.push({ role: "user", content: q.slice(0, 1500) });
     busy = true; render();
-    let reply = "", err = false, offline = false;
+    let reply = "", err = false, offline = false, quick = false;
     try {
       const msgs = log.filter(m => !m.err).map(m => ({ role: m.role, content: m.content })).slice(-12);
       const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json", ...(c.headers || {}) }, body: JSON.stringify({ messages: msgs, portal: c.portal || "" }) });
       const d = await r.json().catch(() => ({}));
-      if (r.ok && d.reply) { reply = d.reply; offline = !!d.offline; }
+      if (r.ok && d.reply) { reply = d.reply; offline = !!d.offline; quick = !!d.quick; }
       else { err = true; reply = d.error || T("Maaf, terjadi kesalahan. Coba lagi.", "Sorry, something went wrong. Please try again."); }
     } catch (e) { err = true; reply = T("Tidak ada sinyal. Coba lagi saat online.", "No connection. Try again when online."); }
     busy = false;
-    log.push({ role: "assistant", content: reply, err, offline });
+    log.push({ role: "assistant", content: reply, err, offline, quick });
     save(); render();
     const ta = panel.querySelector("textarea"); if (ta && !matchMedia("(max-width:560px)").matches) ta.focus();
   }
@@ -145,7 +205,5 @@ body:has([data-tanya]) #tq-btn{display:none}`;
   function boot() { mount(); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
   document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-setlang]")) setTimeout(() => { labels(); if (panel && panel.classList.contains("on")) render(); }, 0); });
-  // tombol "Tanya" di bar atas halaman (lihat tanyaBtnHtml di js/app-core.js)
-  document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-tanya]")) { e.preventDefault(); mount(); open(); } });
   window.__tanyaOpen = q => { mount(); open(); if (q) send(q); };
 })();

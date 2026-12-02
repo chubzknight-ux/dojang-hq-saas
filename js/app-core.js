@@ -1347,12 +1347,9 @@ const IKON = {
 };
 const ikon = (n, size = 20) =>
   `<svg class="ik" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IKON[n] || ""}</svg>`;
-// Tombol "Tanya" (chatbot, js/tanya.js) di bar atas, di samping pilihan bahasa
-const tanyaBtnHtml = () =>
-  `<button type="button" class="tq-top" data-tanya aria-label="${T("Buka Tanya Dojang (asisten)", "Open Ask Dojang (assistant)")}">${ikon("chat", 17)}<span>${T("Tanya", "Ask")}</span></button>`;
 function langBarHtml(inline) {
   const pill = `<div class="lang-pill" role="group" aria-label="Language"><span class="gl">${GLOBE_SVG}</span><button type="button" data-setlang="id" aria-pressed="${!isEN()}">ID</button><button type="button" data-setlang="en" aria-pressed="${isEN()}">EN</button></div>`;
-  return inline ? tanyaBtnHtml() + pill : `<div class="top-util">${tanyaBtnHtml()}${pill}</div>`;
+  return inline ? pill : `<div class="top-util">${pill}</div>`;
 }
 
 // "Kunci" pengirim ulasan: ID portal murid kalau ada, selain itu token acak yang disimpan di perangkat.

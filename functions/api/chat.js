@@ -8,7 +8,10 @@
 //   orang tua   → /api/portal  (hanya anaknya / saudara kandung, perlu token verifikasi nama anak)
 //   tanpa login → hanya panduan cara pakai
 // Chatbot hanya membaca. Nomor WA tidak pernah dikirim ke layanan AI.
-// Batas: CHAT_DAILY_LIMIT pertanyaan / klub / hari (bawaan 150), 20 pertanyaan / 5 menit / perangkat,
+// GRATIS: pertanyaan umum (belum bayar, jarang hadir, siap ujian, jadwal, jumlah murid, pengumuman) dijawab langsung
+// dari data tanpa AI. Pertanyaan lain memakai Workers AI (kuota gratis harian Cloudflare); layanan AI berbayar
+// (Claude/Gemini) hanya dipakai bila CHAT_PROVIDER diisi dengan sengaja.
+// Batas: CHAT_DAILY_LIMIT pertanyaan AI / klub / hari (bawaan 60), 20 pertanyaan / 5 menit / perangkat,
 // dan CHAT_ANON_DAILY pertanyaan tanpa login / hari untuk seluruh aplikasi (bawaan 300).
 
 import { J, authenticate } from "./_auth.js";
@@ -75,8 +78,7 @@ export function clubContext(role, raw, today) {
   const d = role === "pelatih" ? raw : (raw.data || {});
   const club = raw.club || {};
   const students = (d.students || []).slice(0, MAX_STUDENTS);
-  const attendance = d.attendance || [], payments = d.payments || [], evaluations = d.evaluations || [];
-  const from30 = addDays(today, -30), ym = ymOf(today), showPay = role === "admin";
+  const ym = ymOf(today), showPay = role === "admin";
   const L = [];
   L.push(`Klub: ${s(club.name || club.id, 80)} · Kepala pelatih: ${s(club.headCoach, 60) || "-"}`);
   if (role === "pelatih") L.push(`Pelatih yang bertanya: ${s(raw.user && raw.user.name, 60)} · unit: ${((raw.user && raw.user.units) || []).map(x => s(x, 40)).join(", ") || "semua"} · izin absensi: ${raw.user && raw.user.perm && raw.user.perm.absen ? "ya" : "tidak"}, penilaian: ${raw.user && raw.user.perm && raw.user.perm.nilai ? "ya" : "tidak"}`);
@@ -90,55 +92,26 @@ export function clubContext(role, raw, today) {
   const ann = (d.pengumuman || []).filter(a => String(a.sampai || "9999") >= today).slice(0, 10).map(a => `${s(a.judul, 100)} (${s(a.unit, 40) || "semua unit"}, ${s(a.mulai, 10)} s/d ${s(a.sampai, 10)}): ${s(a.isi, 300)}`);
   if (ann.length) L.push("Pengumuman aktif:\n- " + ann.join("\n- "));
 
-  // kehadiran 30 hari terakhir: sesi = tanggal ada murid unit itu yang hadir
-  const att30 = attendance.filter(a => String(a.date || a.id).slice(0, 10) >= from30 && String(a.date || a.id).slice(0, 10) <= today);
-  const unitOfId = new Map(students.map(st => [String(st.id), unitsOf(st)]));
-  const unitDates = new Map(), presentBy = new Map(), lastBy = new Map();
-  for (const a of att30) {
-    const date = String(a.date || a.id).slice(0, 10);
-    for (const id of truthyIds(a.ids)) {
-      presentBy.set(id, (presentBy.get(id) || 0) + 1);
-      for (const u of unitOfId.get(id) || []) (unitDates.get(u) || unitDates.set(u, new Set()).get(u)).add(date);
-    }
-  }
-  for (const a of attendance) { const date = String(a.date || a.id).slice(0, 10); for (const id of truthyIds(a.ids)) if (!lastBy.has(id) || lastBy.get(id) < date) lastBy.set(id, date); }
-  if (unitDates.size) L.push("Sesi latihan tercatat 30 hari terakhir: " + [...unitDates].map(([u, ds]) => `${u} ${ds.size} sesi`).join(", "));
-
-  // iuran (hanya admin): bulan yang dicatat klub, maks. 6 bulan terakhir
-  const payMonths = new Map(payments.map(p => [ymOf(p.month || p.id), new Set(truthyIds(p.ids))]));
-  const lastEval = new Map();
-  for (const e of evaluations) {
-    if (e.type === "coach_eval") continue;
-    const date = s(e.date || String(e.id).slice(0, 10), 10);
-    for (const id of Object.keys(e.ev || {})) if (!lastEval.has(id) || lastEval.get(id) < date) lastEval.set(id, date);
-  }
-
-  const active = students.filter(st => !st.cuti), cuti = students.length - active.length;
+  const F = clubFacts(role, raw, today);
+  if (F.unitSes.size) L.push("Sesi latihan tercatat 30 hari terakhir: " + [...F.unitSes].map(([u, n]) => `${u} ${n} sesi`).join(", "));
+  const active = F.list.filter(x => !x.st.cuti), cuti = F.list.length - active.length;
   L.push(`Murid aktif: ${active.length}${cuti ? `, cuti: ${cuti}` : ""}${(d.students || []).length > MAX_STUDENTS ? ` (ditampilkan ${MAX_STUDENTS} pertama)` : ""}`);
-  if (showPay) {
-    const paid = active.filter(st => (payMonths.get(ym) || new Set()).has(String(st.id)) || (Array.isArray(st.paidMonths) && st.paidMonths.some(m => ymOf(m) === ym))).length;
-    L.push(`Iuran ${ym}: ${paid} dari ${active.length} murid aktif sudah bayar`);
-  }
+  if (showPay) L.push(`Iuran ${ym}: ${active.filter(x => !x.owed.includes(ym)).length} dari ${active.length} murid aktif sudah bayar`);
   L.push("Daftar murid (nama · unit · sabuk · usia · kelas sekolah · hadir 30 hari / sesi unit · terakhir hadir · nilai · status" + (showPay ? " · iuran" : "") + "):");
-  for (const st of students) {
-    const id = String(st.id), us = unitsOf(st);
-    const ses = Math.max(0, ...us.map(u => (unitDates.get(u) || new Set()).size));
-    const parts = [s(st.n, 60), us.join(" + "), "sabuk " + belt(st.bi)];
+  for (const x of F.list) {
+    const st = x.st;
+    const parts = [s(st.n, 60), x.us.join(" + "), "sabuk " + belt(st.bi)];
     if (Number(st.a) > 0) parts.push(Number(st.a) + " th");
     if (st.kls) parts.push("kelas " + s(st.kls, 12));
-    parts.push(`hadir ${presentBy.get(id) || 0}/${ses}`);
-    if (lastBy.has(id)) parts.push("terakhir hadir " + lastBy.get(id));
+    parts.push(`hadir ${x.hadir}/${x.ses}`);
+    if (x.last) parts.push("terakhir hadir " + x.last);
     if (st.pct != null && st.pct !== "") parts.push(`nilai ${Math.round(Number(st.pct) || 0)}%`);
     if (st.sk && typeof st.sk === "object") { const sk = Object.entries(st.sk).filter(([, v]) => v != null && v !== "").map(([k, v]) => `${s(k, 14)} ${Math.round(Number(v) || 0)}`); if (sk.length) parts.push("(" + sk.join(", ") + ")"); }
-    if (lastEval.has(id)) parts.push("dinilai " + lastEval.get(id));
+    if (x.evalDate) parts.push("dinilai " + x.evalDate);
     if (st.siap) parts.push("SIAP UJIAN");
     if (st.cuti) parts.push("CUTI" + (st.cutiKet ? " (" + s(st.cutiKet, 60) + ")" : ""));
-    if (st.sejak) parts.push("sejak " + s(st.sejak, 10));
     if (showPay && !st.cuti) {
-      const start = ymOf(st.sejak) || "0000-00";
-      const owed = prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)))
-        .filter(m => !(payMonths.get(m) || new Set()).has(id) && !(Array.isArray(st.paidMonths) && st.paidMonths.some(x => ymOf(x) === m)));
-      parts.push(owed.length ? "belum bayar: " + owed.join(", ") : "iuran lunas");
+      parts.push(x.owed.length ? "belum bayar: " + x.owed.join(", ") : "iuran lunas");
       if (st.fee) parts.push("tarif Rp" + Number(st.fee).toLocaleString("id-ID"));
     }
     if (st.note) parts.push("catatan: " + s(st.note, 120));
@@ -151,6 +124,127 @@ export function clubContext(role, raw, today) {
     L.push("Latihan TC:\n- " + tcs.map(t => `${s(t.nama, 80)} (${s(t.mulai, 10)} s/d ${s(t.sampai, 10)}, ${s(t.h, 40)} ${s(t.j, 30)} di ${s(t.l, 60)}): ${(t.peserta || []).length} peserta — ${(t.peserta || []).slice(0, 40).map(x => nameOf.get(String(x)) || "").filter(Boolean).join(", ")}`).join("\n- "));
   }
   return L.join("\n");
+}
+
+// Angka per murid (dipakai ringkasan untuk AI dan jawaban cepat tanpa AI). owed hanya diisi untuk admin.
+export function clubFacts(role, raw, today) {
+  const d = role === "pelatih" ? raw : (raw.data || {});
+  const students = (d.students || []).slice(0, MAX_STUDENTS);
+  const attendance = d.attendance || [], payments = d.payments || [], evaluations = d.evaluations || [];
+  const from30 = addDays(today, -30), ym = ymOf(today);
+  // kehadiran 30 hari terakhir: sesi = tanggal ada murid unit itu yang hadir
+  const unitOfId = new Map(students.map(st => [String(st.id), unitsOf(st)]));
+  const unitDates = new Map(), presentBy = new Map(), lastBy = new Map();
+  for (const a of attendance) {
+    const date = String(a.date || a.id).slice(0, 10);
+    const in30 = date >= from30 && date <= today;
+    for (const id of truthyIds(a.ids)) {
+      if (!lastBy.has(id) || lastBy.get(id) < date) lastBy.set(id, date);
+      if (!in30) continue;
+      presentBy.set(id, (presentBy.get(id) || 0) + 1);
+      for (const u of unitOfId.get(id) || []) (unitDates.get(u) || unitDates.set(u, new Set()).get(u)).add(date);
+    }
+  }
+  // iuran: bulan yang dicatat klub, maks. 6 bulan terakhir (bulan ini selalu dihitung)
+  const payMonths = new Map(payments.map(p => [ymOf(p.month || p.id), new Set(truthyIds(p.ids))]));
+  const lastEval = new Map();
+  for (const e of evaluations) {
+    if (e.type === "coach_eval") continue;
+    const date = s(e.date || String(e.id).slice(0, 10), 10);
+    for (const id of Object.keys(e.ev || {})) if (!lastEval.has(id) || lastEval.get(id) < date) lastEval.set(id, date);
+  }
+  const list = students.map(st => {
+    const id = String(st.id), us = unitsOf(st);
+    const paidM = m => (payMonths.get(m) || new Set()).has(id) || (Array.isArray(st.paidMonths) && st.paidMonths.some(x => ymOf(x) === m));
+    const start = ymOf(st.sejak) || "0000-00";
+    const owed = role === "admin" && !st.cuti ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m)) : [];
+    return { st, id, us, ses: Math.max(0, ...us.map(u => (unitDates.get(u) || new Set()).size)), hadir: presentBy.get(id) || 0, last: lastBy.get(id) || "", evalDate: lastEval.get(id) || "", owed };
+  });
+  return { list, ym, unitSes: new Map([...unitDates].map(([u, ds]) => [u, ds.size])) };
+}
+
+// ===== Jawaban cepat tanpa AI (gratis, tanpa kuota) untuk pertanyaan yang paling sering =====
+const norm = q => " " + String(q || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ") + " ";
+const INTENT = {
+  bayar: /(belum|blm|tunggak|nunggak|telat|utang|hutang)(?: \w+){0,3} (bayar|iuran|spp|lunas)|(iuran|spp)\s(belum|tunggak|nunggak)|\bunpaid\b|not paid|hasn t paid|haven t paid/,
+  jarang: /(jarang|bolos|malas|tidak pernah|gak pernah|ga pernah|nggak pernah|paling sedikit)(?: \w+){0,3} (hadir|datang|latihan|masuk)|kehadiran\s(rendah|terendah|paling rendah|kurang)|rarely|low attendance|absent the most/,
+  siap: /siap\s?(di)?\s?(ujian|uji|ukt|naik sabuk)|ready for (the )?(belt|test|exam)/,
+  jadwal: /\bjadwal\b|kapan latihan|jam latihan|latihan (berikutnya|selanjutnya|kapan)|\bschedule\b|next (training|class)/,
+  jumlah: /(berapa|jumlah|total)(?: \w+){0,3} (murid|siswa|anak didik|anggota)|how many students/,
+  umum: /pengumuman|\bannouncement/,
+  hadirku: /(berapa|brp)(?: \w+){0,3} (hadir|datang|latihan|absen)|kehadiran (anak|nya)|how (many|often).*(attend|train)/
+};
+const HOWTO = /(\bcara\b|bagaimana|gimana|gmn|\bhow to\b|\bhow do\b|\bbisa\s\w+kan\b|tolong|ubah|ganti|tambah|hapus)/;
+const nameList = (xs, f, max = 25) => xs.slice(0, max).map(f).join("\n") + (xs.length > max ? `\n…dan ${xs.length - max} lainnya` : "");
+const dayLbl = x => `${s(x.h, 40)} ${s(x.j, 30)}${x.l ? " di " + s(x.l, 60) : ""}`;
+
+export function quickAnswer(role, raw, q, today) {
+  const t = norm(q);
+  if (HOWTO.test(t) || !raw) return null;
+  const is = k => INTENT[k].test(t);
+  if (role === "admin" || role === "pelatih") {
+    const d = role === "pelatih" ? raw : (raw.data || {});
+    const F = clubFacts(role, raw, today);
+    const act = F.list.filter(x => !x.st.cuti);
+    if (is("bayar")) {
+      if (role !== "admin") return "Info iuran hanya bisa dilihat admin klub.";
+      const due = act.filter(x => x.owed.length).sort((a, b) => b.owed.length - a.owed.length || String(a.st.n).localeCompare(String(b.st.n)));
+      if (!due.length) return `Semua ${act.length} murid aktif sudah lunas iuran (sampai ${F.ym}). 👍`;
+      return `${due.length} dari ${act.length} murid aktif belum lunas:\n` + nameList(due, x => `- ${s(x.st.n, 60)} (${x.us.join(" + ")}): ${x.owed.join(", ")}`) + "\n\nKirim pengingat dari menu Iuran → Ingatkan.";
+    }
+    if (is("jarang")) {
+      const low = act.filter(x => x.ses > 0 && x.hadir / x.ses < 0.5).sort((a, b) => a.hadir / a.ses - b.hadir / b.ses);
+      if (!F.unitSes.size) return "Belum ada absensi tercatat dalam 30 hari terakhir.";
+      if (!low.length) return "Tidak ada murid aktif yang hadir kurang dari separuh sesi dalam 30 hari terakhir. 👍";
+      return `${low.length} murid hadir kurang dari separuh sesi (30 hari terakhir):\n` + nameList(low, x => `- ${s(x.st.n, 60)} (${x.us.join(" + ")}): hadir ${x.hadir} dari ${x.ses} sesi${x.last ? ", terakhir " + x.last : ", belum pernah hadir"}`);
+    }
+    if (is("siap")) {
+      const ready = act.filter(x => x.st.siap);
+      if (!ready.length) return "Belum ada murid yang ditandai siap ujian. Tandai di menu Laporan murid, lalu luluskan di menu Ujian sabuk.";
+      return `${ready.length} murid siap ujian sabuk:\n` + nameList(ready, x => `- ${s(x.st.n, 60)} (${x.us.join(" + ")}), sabuk ${belt(x.st.bi)}`);
+    }
+    if (is("jadwal")) {
+      const cls = d.classes || [];
+      if (!cls.length) return "Belum ada jadwal kelas. Tambahkan di menu Jadwal & Unit.";
+      return "Jadwal latihan:\n" + nameList(cls, c => `- ${s(c.unit || "Utama", 40)}: ${dayLbl(c)}${c.p ? " (" + s(c.p, 60) + ")" : ""}`, 40);
+    }
+    if (is("jumlah")) {
+      const per = new Map();
+      for (const x of act) for (const u of x.us) per.set(u, (per.get(u) || 0) + 1);
+      const cuti = F.list.length - act.length;
+      return `Murid aktif: ${act.length}${cuti ? ` (ditambah ${cuti} cuti)` : ""}.` + (per.size > 1 ? "\nPer unit:\n" + [...per].map(([u, n]) => `- ${u}: ${n}`).join("\n") : "");
+    }
+    if (is("umum")) {
+      const ann = (d.pengumuman || []).filter(a => String(a.sampai || "9999") >= today && String(a.mulai || "") <= today);
+      if (!ann.length) return "Tidak ada pengumuman yang sedang tayang.";
+      return "Pengumuman yang sedang tayang:\n" + ann.map(a => `- ${s(a.judul, 100)} (${s(a.unit, 40) || "semua unit"}, sampai ${s(a.sampai, 10)}): ${s(a.isi, 200)}`).join("\n");
+    }
+    return null;
+  }
+  if (role === "ortu") {
+    const st = raw.student || {}, name = s(st.n, 60);
+    if (is("bayar")) {
+      const un = (raw.payments || []).filter(p => !p.lunas).map(p => p.month).slice(-6);
+      return un.length ? `Iuran ${name} yang belum tercatat lunas: ${un.join(", ")}. Bila sudah bayar, hubungi admin dojang.` : `Iuran ${name} sudah tercatat lunas. Terima kasih! 🙏`;
+    }
+    if (is("hadirku") || is("jarang")) {
+      const h = (raw.attendance || []).filter(a => a.hadir).map(a => String(a.id).slice(0, 10)).sort();
+      const h30 = h.filter(x => x >= addDays(today, -30) && x <= today);
+      return `${name} hadir ${h30.length}x dalam 30 hari terakhir (total ${h.length}x tercatat).` + (h.length ? ` Terakhir hadir ${h[h.length - 1]}.` : "");
+    }
+    if (is("jadwal")) {
+      const us = new Set(unitsOf(st).map(x => x.toLowerCase()));
+      const cls = (raw.classes || []).filter(c => us.has(s(c.unit || "Utama", 40).toLowerCase()));
+      return cls.length ? `Jadwal latihan ${name}:\n` + cls.map(c => "- " + dayLbl(c)).join("\n") : "Jadwal latihan belum diisi oleh dojang.";
+    }
+    if (is("siap")) return st.siap ? `${name} sudah ditandai siap ujian kenaikan sabuk. 🎉` : `${name} belum ditandai siap ujian. Pelatih menandainya bila nilai dan kehadiran sudah cukup.`;
+    if (is("umum")) {
+      const ann = raw.announcements || [];
+      return ann.length ? "Pengumuman:\n" + ann.map(a => `- ${s(a.judul, 100)}: ${s(a.isi, 200)}`).join("\n") : "Tidak ada pengumuman yang sedang tayang.";
+    }
+    return null;
+  }
+  return null;
 }
 
 export function portalContext(raw, today) {
@@ -215,7 +309,7 @@ ${ctx || "(tidak ada data: pengguna belum masuk)"}`;
 
 function offlineReply(q, why) {
   const hits = searchHelp(q);
-  const head = why === "quota" ? "Batas tanya AI hari ini sudah tercapai, jadi saya hanya bisa menampilkan panduan." : why === "nokey" ? "" : "Layanan AI sedang tidak tersedia, jadi saya hanya bisa menampilkan panduan.";
+  const head = why === "quota" ? "Kuota AI gratis hari ini sudah habis (reset 07.00 WIB). Pertanyaan seperti \"siapa yang belum bayar\", \"siapa yang jarang hadir\", atau \"jadwal latihan\" tetap bisa dijawab. Untuk lainnya, ini panduan yang mungkin membantu:" : why === "nokey" ? "" : "Layanan AI sedang tidak tersedia, jadi saya hanya bisa menampilkan panduan.";
   const body = hits.length ? hits.map(h => h.t + ":\n" + h.a).join("\n\n") : "Saya belum menemukan panduan yang cocok. Coba kata lain, misalnya \"absensi\", \"iuran\", \"portal orang tua\", atau buka menu 📖 Panduan.";
   return (head ? head + "\n\n" : "") + body;
 }
@@ -239,9 +333,13 @@ export async function onRequestPost({ request, env }) {
   if (w.error) return J({ error: w.error }, w.status || 403);
 
   const today = wibToday();
+  // 1) pertanyaan yang sering: dijawab langsung dari data, tanpa AI (gratis, tidak memakai kuota)
+  const quick = quickAnswer(w.role, w.data, q, today);
+  if (quick) return J({ ok: true, reply: quick, quick: true, role: w.role });
+  // 2) selain itu: AI (bawaan Workers AI, gratis dalam kuota harian Cloudflare), 3) bila tidak ada / habis: panduan
   if (!chatProvider(env)) return J({ ok: true, reply: offlineReply(q, "nokey"), offline: true });
   const quotaOk = w.clubId
-    ? await hitLimit(env, request, "chatc", Math.max(1, Number(env.CHAT_DAILY_LIMIT) || 150), 864e5, w.clubId + "@" + today)
+    ? await hitLimit(env, request, "chatc", Math.max(1, Number(env.CHAT_DAILY_LIMIT) || 60), 864e5, w.clubId + "@" + today)
     : await hitLimit(env, request, "chata", Math.max(1, Number(env.CHAT_ANON_DAILY) || 300), 864e5, (w.role === "superadmin" ? "sa@" : "") + today);
   if (!quotaOk) return J({ ok: true, reply: offlineReply(q, "quota"), offline: true });
 
@@ -249,6 +347,6 @@ export async function onRequestPost({ request, env }) {
     : w.role === "ortu" ? portalContext(w.data, today)
     : w.role === "superadmin" ? superContext(w.data) : "";
   const out = await llmChat(env, { system: systemPrompt(w.role, ctx, today), messages: msgs, max: 900 });
-  if (out.err || !out.text) return J({ ok: true, reply: offlineReply(q, "down"), offline: true, note: out.err || "kosong" });
+  if (out.err || !out.text) return J({ ok: true, reply: offlineReply(q, /kuota|quota|limit/i.test(out.err || "") ? "quota" : "down"), offline: true, note: out.err || "kosong" });
   return J({ ok: true, reply: out.text.slice(0, 6000), role: w.role });
 }

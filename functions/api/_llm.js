@@ -1,13 +1,12 @@
 // Panggilan model bahasa untuk percakapan teks (chatbot "Tanya Dojang").
-// Penyedia sama dengan Analisa Video: Workers AI (binding AI), Claude (ANTHROPIC_API_KEY), atau Gemini (GEMINI_API_KEY).
-// Pilih paksa dengan CHAT_PROVIDER = cf | claude | gemini (bawaan: ikut ANALYZE_PROVIDER, lalu yang tersedia).
+// GRATIS secara bawaan: hanya Workers AI (binding AI, kuota gratis harian Cloudflare). Layanan berbayar dipakai
+// hanya bila dipilih dengan sengaja: CHAT_PROVIDER = claude (ANTHROPIC_API_KEY) atau gemini (GEMINI_API_KEY).
 
 export function chatProvider(env) {
-  const p = String(env.CHAT_PROVIDER || env.ANALYZE_PROVIDER || "").trim();
-  if (p === "cf" && env.AI) return "cf";
-  if (p === "claude" && env.ANTHROPIC_API_KEY) return "claude";
-  if (p === "gemini" && env.GEMINI_API_KEY) return "gemini";
-  return env.AI ? "cf" : env.ANTHROPIC_API_KEY ? "claude" : env.GEMINI_API_KEY ? "gemini" : "";
+  const p = String(env.CHAT_PROVIDER || "").trim();
+  if (p === "claude") return env.ANTHROPIC_API_KEY ? "claude" : "";
+  if (p === "gemini") return env.GEMINI_API_KEY ? "gemini" : "";
+  return env.AI ? "cf" : "";
 }
 
 // messages: [{role:"user"|"assistant", content:"..."}], diawali "user" dan diakhiri "user".
