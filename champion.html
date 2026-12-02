@@ -73,11 +73,16 @@ label{display:block;font-size:15px;color:var(--mut);margin:12px 0 4px;font-weigh
 .link{color:var(--blue);font-weight:700;text-decoration:none;cursor:pointer}
 /* live */
 #live{position:fixed;inset:0;background:#000;padding:0;max-width:none;color:#fff;font-family:"Baloo 2",system-ui,sans-serif}
-#stage{position:absolute;inset:0;transition:box-shadow .15s}
+#stage{position:absolute;inset:0;transition:box-shadow .15s;overflow:hidden;touch-action:none}
 #stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #stage.fg{box-shadow:inset 0 0 0 12px var(--ok)}
 #stage.fb{box-shadow:inset 0 0 0 12px var(--bad)}
 .mirror{transform:scaleX(-1)}
+#zoomCtl{position:absolute;left:10px;top:50%;transform:translateY(-50%);z-index:6;display:flex;flex-direction:column;align-items:center;gap:8px}
+#zoomCtl button{width:46px;height:46px;border-radius:50%;border:2px solid #fff6;background:#000a;color:#fff;font-size:26px;font-weight:800;line-height:1;padding:0;display:grid;place-items:center;margin:0}
+#zoomCtl button:active{background:#fff;color:#000}
+#zoomCtl button:disabled{opacity:.35}
+#zoomVal{min-width:46px;text-align:center;font-size:13px;font-weight:800;padding:4px 0;border-radius:999px;background:#000a;border:2px solid #fff6;cursor:pointer}
 #hudTop{position:absolute;top:0;left:0;right:0;padding:calc(10px + env(safe-area-inset-top)) 14px 26px;background:linear-gradient(#000c,#0000);display:flex;justify-content:space-between;gap:10px}
 #exName{font-size:16px;color:#fde68a;font-weight:700}
 #big{font-size:52px;font-weight:800;line-height:1}
@@ -195,7 +200,7 @@ textarea{width:100%;padding:10px 12px;border-radius:14px;border:3px solid var(--
 
 <!-- LIVE -->
 <section id="live" class="screen">
-  <div id="stage"><video id="vid" playsinline muted autoplay></video><canvas id="cv"></canvas></div>
+  <div id="stage"><video id="vid" playsinline muted autoplay></video><canvas id="cv"></canvas><div id="zoomCtl"><button id="zIn" aria-label="Zoom in">+</button><div id="zoomVal" role="button" tabindex="0" aria-label="Reset zoom">1.0×</div><button id="zOut" aria-label="Zoom out">−</button></div></div>
   <div id="hudTop"><div><div id="exName"></div><div id="big"></div><div id="sub"></div></div><div id="info"></div></div>
   <div id="meter"><div id="mFill"></div><div id="mLine"></div></div>
   <div id="cue"></div>
@@ -811,13 +816,73 @@ const video=$('#vid'),cv=$('#cv'),cx=cv.getContext('2d');
 let stream=null,mirror=true,wakeLock=null;
 async function startCam(facing){
   stopCam();
-  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}}});
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:facing,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});
   video.srcObject=stream;await video.play();
   mirror=facing==='user';video.classList.toggle('mirror',mirror);
+  zoomInit(stream.getVideoTracks()[0]);
 }
-function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.srcObject=null;}
+function stopCam(){Z.track=null;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}video.srcObject=null;}
 async function wake(){try{wakeLock=await navigator.wakeLock.request('screen')}catch(e){}}
 function unwake(){try{wakeLock&&wakeLock.release()}catch(e){}wakeLock=null;}
+
+/* ---------- zoom ---------- */
+// Kamera yang mendukung zoom hardware (Android Chrome) dipakai langsung; selain itu zoom digital (crop tengah).
+// AI ikut membaca gambar yang sudah di-zoom, jadi anak yang jauh dari HP tetap terbaca jelas.
+const Z={v:1,want:1,min:1,max:4,hw:false,track:null};
+let zc=null,zcx=null;
+const zClamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function zoomApplyCss(){const z=Z.hw?1:Z.v;video.style.transform=`scale(${mirror?-z:z},${z})`;}
+function zoomUi(){$('#zoomVal').textContent=Z.v.toFixed(1)+'×';$('#zIn').disabled=Z.v>=Z.max-1e-6;$('#zOut').disabled=Z.v<=Z.min+1e-6;zoomApplyCss();}
+function zoomInit(tr){
+  Z.track=tr;let c=null;try{c=tr.getCapabilities&&tr.getCapabilities()}catch(e){}
+  if(c&&c.zoom&&c.zoom.max>c.zoom.min){Z.hw=true;Z.min=c.zoom.min;Z.max=Math.min(c.zoom.max,8)}else{Z.hw=false;Z.min=1;Z.max=4}
+  Z.v=Z.min<=1?1:Z.min;setZoom(Z.want,true);
+}
+function setZoom(v,quiet){
+  v=Math.round(zClamp(v,Z.min,Z.max)*100)/100;if(!quiet&&Math.abs(v-Z.v)<.005)return;
+  Z.want=v;Z.v=v;
+  if(Z.hw&&Z.track)Z.track.applyConstraints({advanced:[{zoom:v}]}).catch(()=>{});
+  CSM.f=[];
+  zoomUi();
+}
+// Sumber gambar untuk AI: video langsung (zoom 1x / hardware) atau hasil crop tengah (zoom digital)
+function zoomSrc(){
+  const z=Z.hw?1:Z.v;if(z<=1.001)return video;
+  const vw=video.videoWidth,vh=video.videoHeight,w=Math.round(vw/z),h=Math.round(vh/z);
+  if(!zc){zc=document.createElement('canvas');zcx=zc.getContext('2d');}
+  if(zc.width!==w||zc.height!==h){zc.width=w;zc.height=h;}
+  zcx.drawImage(video,(vw-w)/2,(vh-h)/2,w,h,0,0,w,h);return zc;
+}
+$('#zIn').onclick=()=>setZoom(Z.v*1.25);
+$('#zOut').onclick=()=>setZoom(Z.v/1.25);
+$('#zoomVal').onclick=()=>setZoom(Z.hw?Math.max(1,Z.min):1);
+{ // cubit dua jari = zoom, roda mouse = zoom
+  const st=$('#stage'),ptr=new Map();let d0=0,z0=1;
+  const dist=()=>{const a=[...ptr.values()];return a.length>1?Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y):0};
+  st.addEventListener('pointerdown',e=>{if(e.target.closest('#zoomCtl'))return;ptr.set(e.pointerId,{x:e.clientX,y:e.clientY});if(ptr.size===2){d0=dist();z0=Z.v;}});
+  st.addEventListener('pointermove',e=>{if(!ptr.has(e.pointerId))return;ptr.set(e.pointerId,{x:e.clientX,y:e.clientY});if(ptr.size===2&&d0)setZoom(z0*dist()/d0);});
+  const up=e=>{ptr.delete(e.pointerId);d0=0};st.addEventListener('pointerup',up);st.addEventListener('pointercancel',up);
+  st.addEventListener('wheel',e=>{e.preventDefault();setZoom(Z.v*(e.deltaY<0?1.1:1/1.1));},{passive:false});
+}
+
+/* ---------- penghalus gerakan (One Euro filter) ---------- */
+// Meredam getaran titik tubuh saat diam, hampir tanpa jeda saat gerakan cepat (makin cepat bergerak, makin longgar saringannya).
+const CSM={f:[],t:0},CSM_MINC=1.2,CSM_BETA=10,CSM_DC=1.5;
+const csA=(fc,dt)=>1/(1+1/(2*Math.PI*fc)/dt);
+function champSmooth(L,now){
+  const dt=(now-CSM.t)/1000;CSM.t=now;
+  if(!(dt>0)||dt>0.4)CSM.f=[];
+  let st=CSM.f;
+  if(st.length&&L.length>24&&Math.hypot(st[23].x+st[24].x-L[23].x-L[24].x,st[23].y+st[24].y-L[23].y-L[24].y)>0.4)st=[]; // loncat jauh → mulai ulang
+  const out=L.map((q,i)=>{
+    const o=st[i],v=q.visibility==null?1:q.visibility;
+    if(!o)return {x:q.x,y:q.y,z:q.z,visibility:q.visibility,dx:0,dy:0};
+    const ad=csA(CSM_DC,dt),rx=(q.x-o.x)/dt,ry=(q.y-o.y)/dt,dx=o.dx+ad*(rx-o.dx),dy=o.dy+ad*(ry-o.dy);
+    const a=csA((CSM_MINC+CSM_BETA*Math.hypot(dx,dy))*(v<0.4?0.6:1),dt);
+    return {x:o.x+a*(q.x-o.x),y:o.y+a*(q.y-o.y),z:q.z,visibility:q.visibility,dx,dy};
+  });
+  CSM.f=out;return out;
+}
 
 /* ---------- gambar kerangka ---------- */
 const CONN=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[29,31],[27,31],[28,30],[30,32],[28,32]];
@@ -832,9 +897,9 @@ function drawSkel(c,P,W,mir,color,labels){
     for(const l of labels){const p=P[l.i];if(!p||p.v<0.35)continue;const x=X(p)+fs*0.6,y=p.y-fs*0.4;c.strokeText(l.t,x,y);c.fillText(l.t,x,y);}}
 }
 function snap(P,color,labels){
-  try{const W=video.videoWidth,H=video.videoHeight,s=Math.min(1,360/W);
+  try{const src=zoomSrc(),W=src===video?video.videoWidth:src.width,H=src===video?video.videoHeight:src.height,s=Math.min(1,360/W);
     const c=document.createElement('canvas');c.width=W*s|0;c.height=H*s|0;const x=c.getContext('2d');
-    x.save();if(mirror){x.translate(c.width,0);x.scale(-1,1);}x.drawImage(video,0,0,c.width,c.height);x.restore();
+    x.save();if(mirror){x.translate(c.width,0);x.scale(-1,1);}x.drawImage(src,0,0,c.width,c.height);x.restore();
     x.save();x.scale(s,s);drawSkel(x,P,W,mirror,color,labels);x.restore();
     S.snap=c.toDataURL('image/jpeg',0.62);}catch(e){}
 }
@@ -868,12 +933,13 @@ function frame(){
   if(video.readyState<2||!video.videoWidth)return;
   if(video.currentTime===lastVT)return;lastVT=video.currentTime;
   const now=performance.now();
-  let res;try{res=lm.detectForVideo(video,now)}catch(e){return}
-  const W=video.videoWidth,H=video.videoHeight;
+  const src=zoomSrc();
+  let res;try{res=lm.detectForVideo(src,now)}catch(e){return}
+  const W=src===video?video.videoWidth:src.width,H=src===video?video.videoHeight:src.height;
   if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H;}
   cx.clearRect(0,0,W,H);
   const dt=S.lastT?Math.min(0.25,(now-S.lastT)/1000):0;S.lastT=now;
-  const raw=res&&res.landmarks&&res.landmarks[0],e=EX[cur],thr=e.thr||0.5;
+  const lm0=res&&res.landmarks&&res.landmarks[0],raw=lm0&&champSmooth(lm0,now),e=EX[cur],thr=e.thr||0.5;
   // penyaring kerangka hantu: deteksi yang tidak masuk akal secara anatomi tidak digambar dan tidak dihitung;
   // yang masuk akal baru dipakai setelah sah 8 frame berturut-turut; frame dengan loncatan tracking dibuang
   let P=null,visible=false;
