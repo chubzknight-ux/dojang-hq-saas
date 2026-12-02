@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dojang HQ — Aplikasi Manajemen Dojang Taekwondo</title>
+<meta name="description" content="Kelola dojang taekwondo dari HP: absensi, iuran, penilaian, ujian sabuk, Portal Orang Tua, latihan PR di rumah dengan kamera AI, dan asisten Tanya Dojang. Mulai Rp59 ribu per bulan.">
+<meta name="theme-color" content="#0E1430">
+<meta property="og:title" content="Dojang HQ — Aplikasi Manajemen Dojang Taekwondo">
+<meta property="og:description" content="Absensi, iuran, penilaian, Portal Orang Tua, dan latihan PR di rumah dalam satu aplikasi. Mulai Rp59 ribu per bulan.">
+<meta property="og:image" content="/img/beranda/dashboard.jpg">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600;700&display=swap">
+<style>
+:root {
+  --navy: #0e1430;
+  --navy-2: #16204a;
+  --blue: #1d3fa6;
+  --blue-2: #3860e0;
+  --red: #c8102e;
+  --gold: #f2b600;
+  --bg: #f4f6fb;
+  --sf: #ffffff;
+  --ink: #14182b;
+  --mu: #5b6177;
+  --ln: #dfe3ee;
+  --tint: #e8edfb;
+  --ok: #1e7b4f;
+  --sh: 0 1px 2px rgba(20, 24, 43, 0.06), 0 18px 40px -22px rgba(20, 24, 43, 0.35);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1220; --sf: #181c30; --ink: #eef0f8; --mu: #a2a9c0; --ln: #2a2f48; --tint: #222849; --blue: #8aa4ff; --ok: #5fd39a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1220; --sf: #181c30; --ink: #eef0f8; --mu: #a2a9c0; --ln: #2a2f48; --tint: #222849; --blue: #8aa4ff; --ok: #5fd39a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 76px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 16px/1.6 Barlow, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-family: "Barlow Condensed", Impact, sans-serif; font-weight: 700; letter-spacing: 0.005em; margin: 0; line-height: 1.05; }
+a { color: inherit; }
+img { max-width: 100%; height: auto; display: block; }
+.wrap { width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 20px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 12px; font: 700 16px/1 Barlow, system-ui, sans-serif; text-decoration: none; cursor: pointer; border: 0; transition: transform 0.15s, filter 0.15s, background 0.15s; }
+.btn:hover { filter: brightness(1.07); }
+.btn:active { transform: translateY(1px); }
+.btn:focus-visible, a:focus-visible, button:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
+.btn-red { background: var(--red); color: #fff; box-shadow: 0 10px 24px -12px rgba(200, 16, 46, 0.8); }
+.btn-ghost { background: rgba(255, 255, 255, 0.1); color: #fff; border: 1px solid rgba(255, 255, 255, 0.28); }
+.btn-blue { background: linear-gradient(135deg, #1d3fa6, #3860e0); color: #fff; box-shadow: 0 10px 24px -12px rgba(29, 63, 166, 0.8); }
+.btn-line { background: var(--sf); color: var(--ink); border: 1px solid var(--ln); }
+
+/* header */
+.top { position: sticky; top: 0; z-index: 50; background: rgba(14, 20, 48, 0.92); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: #fff; padding-top: env(safe-area-inset-top, 0px); }
+.top .wrap { display: flex; align-items: center; gap: 18px; height: 64px; }
+.logo { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 700 24px/1 "Barlow Condensed", Impact, sans-serif; }
+.logo img { width: 36px; height: 36px; border-radius: 50%; background: #fff; padding: 3px; }
+.top nav { display: flex; gap: 4px; margin-left: auto; }
+.top nav a { text-decoration: none; color: #c9d0f0; font-weight: 600; font-size: 15px; padding: 8px 12px; border-radius: 8px; }
+.top nav a:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+.top .btn { min-height: 40px; padding: 0 16px; font-size: 15px; }
+@media (max-width: 820px) { .top nav { display: none; } .top .btn-ghost { margin-left: auto; } }
+
+/* hero */
+.hero { background: radial-gradient(1100px 500px at 85% -10%, rgba(56, 96, 224, 0.45), transparent 60%), linear-gradient(160deg, #0e1430 0%, #131c45 60%, #0e1430 100%); color: #fff; overflow: hidden; position: relative; }
+.hero::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: linear-gradient(90deg, #111 0 40%, var(--red) 40% 70%, var(--blue-2) 70%); }
+.hero .wrap { display: grid; grid-template-columns: 1.05fr 1fr; gap: 40px; align-items: center; padding-top: 64px; padding-bottom: 80px; }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #ffd76a; background: rgba(242, 182, 0, 0.12); border: 1px solid rgba(242, 182, 0, 0.35); padding: 6px 12px; border-radius: 999px; }
+.hero h1 { font-size: clamp(40px, 6.2vw, 68px); margin: 18px 0 16px; }
+.hero h1 em { font-style: normal; color: #ff6b81; }
+.hero p.lead { font-size: 19px; color: #c9d0f0; margin: 0 0 28px; max-width: 34em; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.hero .note { margin-top: 18px; color: #9aa4d0; font-size: 14px; }
+.shot-stack { position: relative; padding: 0 0 40px; }
+.frame { background: #fff; border-radius: 14px; box-shadow: 0 30px 70px -20px rgba(0, 0, 0, 0.6); overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.15); }
+.frame .bar { height: 26px; background: #e9ecf5; display: flex; align-items: center; gap: 6px; padding: 0 10px; }
+.frame .bar i { width: 9px; height: 9px; border-radius: 50%; background: #c9cfdf; }
+.shot-desk { width: 100%; }
+.shot-phone { position: absolute; right: -10px; bottom: 0; width: 30%; border-radius: 22px; border: 5px solid #0b1025; box-shadow: 0 30px 60px -16px rgba(0, 0, 0, 0.7); overflow: hidden; background: #0b1025; }
+@media (max-width: 900px) {
+  .hero .wrap { grid-template-columns: 1fr; padding-top: 40px; padding-bottom: 64px; }
+  .shot-stack { margin: 10px 10px 0 0; }
+}
+
+/* angka ringkas */
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; background: var(--sf); border-radius: 18px; box-shadow: var(--sh); margin-top: -36px; position: relative; z-index: 2; }
+.stats div { padding: 20px 22px; border-left: 1px solid var(--ln); }
+.stats div:first-child { border-left: 0; }
+.stats b { display: block; font: 700 30px/1.1 "Barlow Condensed", Impact, sans-serif; color: var(--blue); }
+.stats span { color: var(--mu); font-size: 14px; }
+@media (max-width: 760px) { .stats { grid-template-columns: 1fr 1fr; } .stats div:nth-child(3) { border-left: 0; } .stats div:nth-child(n+3) { border-top: 1px solid var(--ln); } }
+
+section { padding: 84px 0; }
+.sec-head { max-width: 720px; margin: 0 auto 40px; text-align: center; }
+.sec-head h2 { font-size: clamp(32px, 4.4vw, 46px); margin-bottom: 12px; }
+.sec-head p { color: var(--mu); font-size: 18px; margin: 0; }
+.kicker { display: block; color: var(--red); font-weight: 700; font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 10px; }
+
+/* fitur */
+.feat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.card { background: var(--sf); border: 1px solid var(--ln); border-radius: 18px; padding: 24px; box-shadow: var(--sh); }
+.card .ic { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: var(--tint); color: var(--blue); margin-bottom: 14px; }
+.card h3 { font-size: 23px; margin-bottom: 8px; }
+.card p { margin: 0; color: var(--mu); font-size: 15.5px; }
+@media (max-width: 900px) { .feat { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 600px) { .feat { grid-template-columns: 1fr; } }
+
+/* sorotan bergambar */
+.spot { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: center; margin-top: 72px; }
+.spot.rev .spot-txt { order: 2; }
+.spot h3 { font-size: clamp(28px, 3.6vw, 38px); margin-bottom: 12px; }
+.spot p { color: var(--mu); font-size: 17px; margin: 0 0 14px; }
+.ticks { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.ticks li { display: flex; gap: 10px; align-items: flex-start; }
+.ticks li::before { content: ""; flex: none; width: 20px; height: 20px; margin-top: 3px; border-radius: 50%; background: var(--ok) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><path d='m6 12 4 4 8-8'/></svg>") center/14px no-repeat; }
+.spot .pic { border-radius: 16px; overflow: hidden; box-shadow: var(--sh); border: 1px solid var(--ln); background: var(--sf); }
+.spot .pic.phone { max-width: 290px; margin: 0 auto; border-radius: 28px; border: 6px solid #0b1025; }
+.duo { display: flex; gap: 18px; justify-content: center; }
+.duo .pic.phone { margin: 0; max-width: 240px; }
+@media (max-width: 860px) { .spot { grid-template-columns: 1fr; gap: 26px; margin-top: 56px; } .spot.rev .spot-txt { order: 0; } }
+
+/* peran */
+.roles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.role { border-radius: 18px; padding: 26px; color: #fff; position: relative; overflow: hidden; }
+.role h3 { font-size: 26px; margin-bottom: 10px; }
+.role ul { margin: 0; padding-left: 18px; color: rgba(255, 255, 255, 0.86); }
+.role li { margin: 4px 0; }
+.r1 { background: linear-gradient(150deg, #0e1430, #1d3fa6); }
+.r2 { background: linear-gradient(150deg, #7a0a1c, #c8102e); }
+.r3 { background: linear-gradient(150deg, #0f4d33, #1e7b4f); }
+@media (max-width: 860px) { .roles { grid-template-columns: 1fr; } }
+
+/* harga */
+.prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; max-width: 860px; margin: 0 auto; }
+.price { background: var(--sf); border: 1px solid var(--ln); border-radius: 20px; padding: 28px; box-shadow: var(--sh); display: flex; flex-direction: column; position: relative; }
+.price.best { border: 2px solid var(--blue); }
+.price .tag { position: absolute; top: -13px; left: 24px; background: var(--red); color: #fff; font-weight: 700; font-size: 12.5px; padding: 4px 12px; border-radius: 999px; letter-spacing: 0.04em; }
+.price h3 { font-size: 28px; }
+.price .amt { font: 700 44px/1 "Barlow Condensed", Impact, sans-serif; margin: 14px 0 2px; }
+.price .amt small { font: 500 16px Barlow, sans-serif; color: var(--mu); }
+.price .yr { color: var(--ok); font-weight: 600; font-size: 14px; min-height: 22px; }
+.price .ticks { margin: 18px 0 24px; font-size: 15.5px; }
+.price .btn { margin-top: auto; }
+.disc { text-align: center; color: var(--mu); margin-top: 22px; font-size: 15px; }
+
+/* keamanan */
+.safe { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 28px; max-width: 900px; margin: 0 auto; }
+.safe div { display: flex; gap: 14px; align-items: flex-start; background: var(--sf); border: 1px solid var(--ln); border-radius: 14px; padding: 16px 18px; }
+.safe svg { flex: none; color: var(--ok); margin-top: 2px; }
+.safe b { display: block; }
+.safe span { color: var(--mu); font-size: 15px; }
+@media (max-width: 700px) { .safe { grid-template-columns: 1fr; } }
+
+/* tanya jawab */
+.faq { max-width: 780px; margin: 0 auto; }
+.faq details { background: var(--sf); border: 1px solid var(--ln); border-radius: 14px; margin-bottom: 10px; }
+.faq summary { cursor: pointer; list-style: none; padding: 18px 52px 18px 20px; font-weight: 700; font-size: 17px; position: relative; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: "+"; position: absolute; right: 20px; top: 50%; transform: translateY(-50%); font-size: 24px; font-weight: 500; color: var(--blue); }
+.faq details[open] summary::after { content: "–"; }
+.faq details p { margin: 0; padding: 0 20px 18px; color: var(--mu); }
+
+/* ajakan akhir */
+.final { background: linear-gradient(150deg, #0e1430, #1d3fa6); color: #fff; border-radius: 26px; padding: 54px 32px; text-align: center; position: relative; overflow: hidden; }
+.final h2 { font-size: clamp(32px, 4.6vw, 48px); margin-bottom: 12px; }
+.final p { color: #c9d0f0; font-size: 18px; margin: 0 auto 26px; max-width: 36em; }
+.final .cta { justify-content: center; }
+footer { padding: 36px 0 calc(36px + env(safe-area-inset-bottom, 0px)); color: var(--mu); font-size: 14px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between; }
+footer a { color: var(--mu); text-decoration: none; margin-left: 18px; }
+footer a:hover { color: var(--ink); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="/beranda"><img src="/icon-192.png" alt="" width="36" height="36">Dojang HQ</a>
+    <nav aria-label="Bagian halaman">
+      <a href="#fitur">Fitur</a>
+      <a href="#peran">Untuk siapa</a>
+      <a href="#harga">Harga</a>
+      <a href="#tanya-jawab">Tanya jawab</a>
+    </nav>
+    <a class="btn btn-ghost" href="/?masuk=1">Masuk</a>
+  </div>
+</header>
+
+<main>
+  <div class="hero">
+    <div class="wrap">
+      <div>
+        <span class="eyebrow">Untuk dojang & klub taekwondo</span>
+        <h1>Urus dojang dari HP. <em>Fokus melatih.</em></h1>
+        <p class="lead">Absensi, iuran, penilaian, ujian sabuk, Portal Orang Tua, dan latihan PR di rumah dengan kamera AI dalam satu aplikasi. Tidak perlu instal dari Play Store, langsung jalan di browser HP.</p>
+        <div class="cta">
+          <a class="btn btn-red" id="ctaWa" href="#harga">Daftarkan dojang Anda</a>
+          <a class="btn btn-ghost" href="/?panduan=1">Lihat video panduan</a>
+        </div>
+        <p class="note" id="heroPrice">Mulai Rp59.000 per bulan · bisa multi-unit & ekskul sekolah</p>
+      </div>
+      <div class="shot-stack" aria-hidden="true">
+        <div class="frame"><div class="bar"><i></i><i></i><i></i></div><img class="shot-desk" src="/img/beranda/dashboard.jpg" alt="" width="1920" height="1200"></div>
+        <div class="shot-phone"><img src="/img/beranda/portal.jpg" alt="" width="780" height="1560"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="stats">
+      <div><b>1 ketukan</b><span>absen per murid, tetap jalan tanpa sinyal</span></div>
+      <div><b>3 peran</b><span>admin, pelatih, dan orang tua</span></div>
+      <div><b>11 sabuk</b><span>Putih sampai Hitam, riwayat tercatat</span></div>
+      <div><b>0 instal</b><span>buka di browser, pasang ke layar HP</span></div>
+    </div>
+  </div>
+
+  <section id="fitur">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="kicker">Fitur</span>
+        <h2>Semua pekerjaan harian dojang di satu tempat</h2>
+        <p>Alurnya mengikuti kebiasaan di dojang: unit, kelas, sabuk, ujian, dan orang tua yang ingin tahu perkembangan anaknya.</p>
+      </div>
+      <div class="feat">
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/></svg></div><h3>Absensi cepat</h3><p>Centang murid yang hadir per unit. Tanpa sinyal pun tersimpan di HP dan terkirim saat online. Rekap bulanan otomatis.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/><path d="M21 9h-5a3 3 0 0 0 0 6h5z"/></svg></div><h3>Iuran & tagih WA</h3><p>Tandai lunas per bulan, lihat tunggakan, kirim pengingat WhatsApp ke orang tua dengan satu tombol.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/></svg></div><h3>Penilaian & laporan</h3><p>Nilai Poomsae, Kyorugi, kekuatan, kelenturan, dan disiplin. Laporan murid siap dibagikan ke orang tua.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="m8.5 14-1.5 7 5-3 5 3-1.5-7"/></svg></div><h3>Ujian sabuk</h3><p>Murid yang siap ujian ditandai otomatis dari nilai dan kehadiran. Luluskan, sabuk naik, riwayat tersimpan.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4v1a4 4 0 0 0 4 4M16 6h4v1a4 4 0 0 1-4 4M12 13v4M8 21h8M9 17h6"/></svg></div><h3>Champion: PR di rumah</h3><p>Anak latihan di depan kamera HP, AI mengecek gerakan langsung di HP (video tidak dikirim). Pelatih melihat siapa yang sudah latihan.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg></div><h3>Analisa Video AI</h3><p>Rekam Poomsae atau Kyorugi, dapatkan catatan teknik dan saran latihan. Penilaian Poomsae mengikuti aturan WT.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><h3>Jadwal, unit & ekskul</h3><p>Banyak unit latihan, unit ekskul sekolah dengan kelas murid dan naik kelas massal, serta Latihan TC untuk kejuaraan.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 11l2 2 4-4"/></svg></div><h3>Akun pelatih</h3><p>Pelatih punya akun sendiri, hanya melihat murid di unitnya, tanpa akses iuran atau nomor WA orang tua.</p></div>
+        <div class="card"><div class="ic"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg></div><h3>Tanya Dojang</h3><p>Asisten chat yang menjawab dari data Anda: "siapa yang belum bayar?", "siapa yang jarang hadir?". Orang tua juga bisa bertanya soal anaknya.</p></div>
+      </div>
+
+      <div class="spot">
+        <div class="spot-txt">
+          <span class="kicker">Harian</span>
+          <h3>Absen kelas langsung dari dashboard</h3>
+          <p>Dashboard menunjukkan kelas berikutnya. Satu tombol membuka absensi kelas itu, lalu cukup centang.</p>
+          <ul class="ticks"><li>Centang pelatih lain tidak tertimpa</li><li>Tanpa sinyal tetap tersimpan, terkirim otomatis</li><li>Murid yang ikut 2 unit muncul di keduanya</li></ul>
+        </div>
+        <div class="pic"><img src="/img/beranda/absensi.jpg" alt="Tampilan absensi harian di Dojang HQ" width="1920" height="1200" loading="lazy"></div>
+      </div>
+
+      <div class="spot rev">
+        <div class="spot-txt">
+          <span class="kicker">Orang tua</span>
+          <h3>Orang tua melihat perkembangan anaknya sendiri</h3>
+          <p>Bagikan tautan Portal per murid. Orang tua cukup mengetik nama anak sekali, lalu bisa melihat kehadiran, iuran, nilai, catatan pelatih, jadwal, dan pengumuman.</p>
+          <ul class="ticks"><li>Saudara kandung dalam satu portal</li><li>Tombol Champion untuk latihan PR di rumah</li><li>Data anak lain tidak pernah terlihat</li></ul>
+        </div>
+        <div class="duo">
+          <div class="pic phone"><img src="/img/beranda/portal.jpg" alt="Portal Orang Tua di HP: jadwal, saudara kandung, Champion, progres" width="780" height="1560" loading="lazy"></div>
+          <div class="pic phone"><img src="/img/beranda/portal-2.jpg" alt="Portal Orang Tua di HP: perkembangan, catatan pelatih, dan grafik keterampilan" width="780" height="1560" loading="lazy"></div>
+        </div>
+      </div>
+
+      <div class="spot">
+        <div class="spot-txt">
+          <span class="kicker">Keuangan</span>
+          <h3>Iuran rapi, ringkasan bulanan siap kirim</h3>
+          <p>Lihat siapa yang sudah dan belum bayar, kirim pengingat WA, dan rangkum satu bulan: murid baru, iuran, kehadiran per unit, naik sabuk.</p>
+          <ul class="ticks"><li>Tarif per unit dan tarif khusus murid</li><li>Salin ringkasan ke WA atau unduh CSV</li><li>Pengumuman tampil di Portal Orang Tua</li></ul>
+        </div>
+        <div class="pic"><img src="/img/beranda/iuran.jpg" alt="Tampilan iuran bulanan: terkumpul, belum masuk, tombol ingatkan" width="1920" height="1200" loading="lazy"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="peran" style="padding-top:20px">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="kicker">Untuk siapa</span>
+        <h2>Satu aplikasi, tiga sudut pandang</h2>
+        <p>Tiap orang hanya melihat yang perlu ia lihat.</p>
+      </div>
+      <div class="roles">
+        <div class="role r1"><h3>Kepala pelatih / admin</h3><ul><li>Semua data klub dan semua unit</li><li>Iuran, ringkasan bulanan, pengumuman</li><li>Kelola akun dan izin pelatih</li><li>Cadangan data ke file</li></ul></div>
+        <div class="role r2"><h3>Pelatih</h3><ul><li>Absen dan nilai murid di unitnya</li><li>Atur PR Champion dan lihat hasilnya</li><li>Analisa video latihan</li><li>Tanpa akses iuran & nomor WA</li></ul></div>
+        <div class="role r3"><h3>Orang tua</h3><ul><li>Kehadiran, nilai, dan catatan pelatih</li><li>Status iuran dan jadwal latihan</li><li>Latihan PR di rumah bersama anak</li><li>Bertanya lewat Tanya Dojang</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="harga" style="background:var(--sf);border-block:1px solid var(--ln)">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="kicker">Harga</span>
+        <h2>Harga jujur, tanpa biaya tersembunyi</h2>
+        <p>Bayar per bulan lewat transfer atau QRIS. Data tidak pernah dihapus walau paket diturunkan.</p>
+      </div>
+      <div class="prices" id="prices"></div>
+      <p class="disc" id="disc"></p>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="kicker">Keamanan</span>
+        <h2>Data murid aman dan terpisah</h2>
+      </div>
+      <div class="safe">
+        <div><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><p style="margin:0"><b>Terpisah per klub</b><span>Klub lain tidak bisa membaca atau mengubah data Anda. Dijaga di server dan diuji dengan test otomatis.</span></p></div>
+        <div><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 11l2 2 4-4"/></svg><p style="margin:0"><b>Hak akses per peran</b><span>Pelatih hanya melihat unitnya. Orang tua hanya melihat anaknya setelah verifikasi nama.</span></p></div>
+        <div><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></svg><p style="margin:0"><b>Video tetap di HP</b><span>Cek gerakan Champion berjalan di HP. Video latihan anak tidak diunggah.</span></p></div>
+        <div><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M15 8l2 2"/></svg><p style="margin:0"><b>Sandi terenkripsi</b><span>PIN dan kata sandi disimpan ter-hash, percobaan masuk dibatasi, sesi berakhir otomatis.</span></p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tanya-jawab" style="padding-top:20px">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="kicker">Tanya jawab</span>
+        <h2>Yang sering ditanyakan</h2>
+      </div>
+      <div class="faq">
+        <details><summary>Perlu instal aplikasi dari Play Store?</summary><p>Tidak. Dojang HQ dibuka di browser HP atau laptop. Di Android pilih menu ⋮ → Instal aplikasi, di iPhone pilih Bagikan → Tambah ke Layar Utama, maka ikonnya muncul seperti aplikasi biasa.</p></details>
+        <details><summary>Apakah bisa dipakai saat sinyal di GOR jelek?</summary><p>Bisa untuk absensi dan iuran: perubahan disimpan di HP dan dikirim otomatis begitu ada sinyal.</p></details>
+        <details><summary>Dojang kami punya beberapa tempat latihan dan ekskul sekolah. Bisa?</summary><p>Bisa. Setiap tempat menjadi unit dengan jadwal dan pelatihnya sendiri. Unit ekskul sekolah punya isian kelas murid dan tombol naik kelas massal. Paket Pro tidak membatasi jumlah unit.</p></details>
+        <details><summary>Bagaimana orang tua membuka Portal?</summary><p>Admin menyalin tautan portal tiap murid dari menu Murid dan mengirimkannya lewat WA. Orang tua mengetik nama anak sekali di HP-nya, lalu portal terbuka.</p></details>
+        <details><summary>Bagaimana cara mulai dan membayar?</summary><p>Hubungi kami lewat WhatsApp untuk dibuatkan akun klub. Setelah itu, perpanjangan dilakukan sendiri dari menu Langganan dengan transfer bank atau QRIS, dan masa aktif disambung setelah pembayaran dikonfirmasi.</p></details>
+        <details><summary>Kalau berhenti berlangganan, data kami bagaimana?</summary><p>Data tidak dihapus. Admin juga bisa mengunduh cadangan semua data ke file kapan saja dari menu Data.</p></details>
+      </div>
+    </div>
+  </section>
+
+  <section style="padding-top:10px">
+    <div class="wrap">
+      <div class="final">
+        <h2>Siap merapikan dojang Anda?</h2>
+        <p>Lihat dulu video panduannya, atau langsung hubungi kami untuk dibuatkan akun klub.</p>
+        <div class="cta">
+          <a class="btn btn-red" id="ctaWa2" href="/?panduan=1">Daftarkan dojang Anda</a>
+          <a class="btn btn-ghost" href="/?panduan=1">Video panduan</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="yr">2026</span> Dojang HQ</span>
+    <span><a href="/?masuk=1">Masuk admin & pelatih</a><a href="/?panduan=1">Panduan</a></span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+  document.getElementById("yr").textContent = String(new Date().getFullYear());
+  var rp = function (n) { return "Rp" + Math.round(Number(n) || 0).toLocaleString("id-ID"); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var TICK = function (t) { return "<li>" + esc(t) + "</li>"; };
+  var FALLBACK = {
+    plans: [
+      { id: "basic", name: "Basic", price: 59000, note: "Sampai 60 murid · 1 unit", maxStudents: 60, maxUnits: 1, ai: false },
+      { id: "pro", name: "Pro", price: 129000, note: "Murid tanpa batas · multi-unit · Analisa Video AI", maxStudents: 0, maxUnits: 0, ai: true }
+    ],
+    discounts: { "3": 5, "6": 10, "12": 20 },
+    contactWa: ""
+  };
+  function waLink(num, plan) {
+    var n = String(num || "").replace(/\D/g, "").replace(/^0/, "62");
+    if (n.length < 9) return "";
+    var msg = "Halo, saya ingin mendaftarkan dojang di Dojang HQ" + (plan ? " (paket " + plan + ")" : "") + ".";
+    return "https://wa.me/" + n + "?text=" + encodeURIComponent(msg);
+  }
+  function render(d) {
+    var plans = (d.plans || []).slice().sort(function (a, b) { return a.price - b.price; });
+    var disc = d.discounts || {};
+    var y = Number(disc["12"]) || 0;
+    var best = plans.length > 1 ? plans[plans.length - 1].id : "";
+    var wa = waLink(d.contactWa);
+    document.getElementById("prices").innerHTML = plans.map(function (p) {
+      var feats = [];
+      feats.push(p.maxStudents ? "Sampai " + p.maxStudents + " murid aktif" : "Murid aktif tanpa batas");
+      feats.push(p.maxUnits ? (p.maxUnits === 1 ? "1 unit / tempat latihan" : "Sampai " + p.maxUnits + " unit") : "Unit & ekskul sekolah tanpa batas");
+      feats.push("Absensi, iuran, penilaian, ujian sabuk");
+      feats.push("Portal Orang Tua & Champion PR di rumah");
+      feats.push("Akun pelatih & Tanya Dojang");
+      feats.push(p.ai ? "Analisa Video AI Cloud (30/hari)" : "Analisa video di perangkat");
+      var per = y ? Math.round(p.price * (1 - y / 100) / 1000) * 1000 : 0;
+      var link = waLink(d.contactWa, p.name);
+      return '<div class="price' + (p.id === best ? " best" : "") + '">' + (p.id === best ? '<span class="tag">PALING LENGKAP</span>' : "") +
+        "<h3>" + esc(p.name) + "</h3>" +
+        '<div class="amt">' + rp(p.price) + " <small>/ bulan</small></div>" +
+        '<div class="yr">' + (per ? "≈ " + rp(per) + "/bulan bila bayar 12 bulan" : "") + "</div>" +
+        '<ul class="ticks">' + feats.map(TICK).join("") + "</ul>" +
+        '<a class="btn ' + (p.id === best ? "btn-blue" : "btn-line") + '" href="' + esc(link || "/?panduan=1") + '"' + (link ? ' target="_blank" rel="noopener"' : "") + ">" + (link ? "Pilih " + esc(p.name) + " via WhatsApp" : "Lihat cara kerjanya") + "</a></div>";
+    }).join("");
+    var ds = ["3", "6", "12"].filter(function (k) { return Number(disc[k]) > 0; }).map(function (k) { return k + " bulan hemat " + disc[k] + "%"; });
+    document.getElementById("disc").textContent = ds.length ? "Bayar di muka lebih hemat: " + ds.join(" · ") + "." : "";
+    if (plans.length) document.getElementById("heroPrice").textContent = "Mulai " + rp(plans[0].price) + " per bulan · bisa multi-unit & ekskul sekolah";
+    ["ctaWa", "ctaWa2"].forEach(function (id) {
+      var a = document.getElementById(id);
+      if (!a) return;
+      if (wa) { a.href = wa; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Daftar via WhatsApp"; }
+      else if (id === "ctaWa") a.href = "#harga";
+    });
+  }
+  render(FALLBACK);
+  fetch("/api/billing?plans=1").then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d && Array.isArray(d.plans) && d.plans.length) render(d); }).catch(function () {});
+})();
+</script>
+<script>window.__chatCtx = function () { return { role: "tamu", headers: {} }; };</script>
+<script src="/js/tanya.js?v=3" defer></script>
+</body>
+</html>

@@ -41,6 +41,7 @@ http.createServer(async (req, res) => {
       res.writeHead(r.status, Object.fromEntries(r.headers)); return res.end(Buffer.from(await r.arrayBuffer()));
     }
     let p = u.pathname === "/" ? "/index.html" : u.pathname === "/champion" ? "/champion.html" : u.pathname;
+    if (!path.extname(p) && fs.existsSync(path.join(repo, p + ".html"))) p += ".html";   // seperti Cloudflare Pages: /beranda → beranda.html
     const f = path.join(repo, p);
     if (!f.startsWith(path.resolve(repo)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end("nf"); }
     res.writeHead(200, { "content-type": MIME[path.extname(f)] || "application/octet-stream", "cache-control": "no-store" });

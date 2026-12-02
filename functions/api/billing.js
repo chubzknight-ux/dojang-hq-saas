@@ -66,6 +66,16 @@ export async function onRequestGet({ env, request }) {
 
   if (!(await hitLimit(env, request, "payget", 120, 10 * 60000))) return J({ error: "Terlalu banyak permintaan. Coba lagi sebentar." }, 429);
 
+  // Halaman depan (/beranda): daftar paket, diskon durasi, dan WA penjual. Tanpa data klub mana pun.
+  if (u.searchParams.has("plans")) {
+    const s = await loadSettings(env);
+    return J({
+      plans: s.plans.map(p => ({ id: p.id, name: p.name, price: p.price, note: p.note, maxStudents: p.maxStudents, maxUnits: p.maxUnits, ai: p.ai })),
+      discounts: s.discounts,
+      contactWa: s.contactWa || ""
+    });
+  }
+
   const invId = u.searchParams.get("invoice");
   if (invId) {
     if (!/^INV-[a-z0-9_-]+-[a-z0-9]+$/i.test(invId)) return J({ error: "Tagihan tidak ditemukan." }, 404);

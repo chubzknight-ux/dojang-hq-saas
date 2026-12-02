@@ -113,3 +113,12 @@ test("percakapan dirapikan: giliran ganda digabung, harus diakhiri pertanyaan", 
   const bad = await w.call("POST", "/api/chat", { headers: G, body: { messages: [{ role: "assistant", content: "x" }] } });
   assert.equal(bad.status, 400);
 });
+
+test("paket publik untuk halaman depan: tanpa data klub, rekening, atau QRIS", { skip }, async () => {
+  const { w } = await setup();
+  const r = await w.call("GET", "/api/billing?plans=1");
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.body.plans) && r.body.plans.length >= 1);
+  assert.ok(r.body.plans.every(p => p.name && p.price > 0));
+  assert.deepEqual(Object.keys(r.body).sort(), ["contactWa", "discounts", "plans"]);
+});

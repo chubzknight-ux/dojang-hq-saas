@@ -145,6 +145,13 @@ Video cara memakai fitur ada di folder `panduan/` (11 video, bahasa Indonesia) d
 | 08 | Perpanjang langganan |
 | 07 | Super Admin: klien & pembayaran |
 
+## 🏠 Halaman depan (`/beranda`)
+Halaman pemasaran untuk calon klien: fitur, tangkapan layar, harga, keamanan, tanya jawab.
+- Pengunjung yang membuka `/` **untuk pertama kali** di perangkatnya (belum pernah masuk, bukan aplikasi terpasang) diarahkan ke `/beranda`. Admin, pelatih, dan orang tua yang memakai tautan biasa (`?portal=`, `?pelatih=1`, dst.) tidak terpengaruh. Tombol **Masuk** membuka `/?masuk=1`.
+- **Harga diambil langsung** dari Super Admin → 💰 Pembayaran (paket, harga, diskon durasi), jadi tidak perlu mengubah halaman bila harga berubah.
+- **Isi nomor WhatsApp** di Super Admin → 💰 Pembayaran supaya tombol "Daftar via WhatsApp" muncul. Tanpa nomor, tombol mengarah ke video panduan.
+- Gambar ada di `img/beranda/` (tangkapan layar aplikasi dengan data contoh). Ambil ulang bila tampilan berubah.
+
 ## 💬 Tanya Dojang (chatbot)
 Tombol **💬 Tanya** di pojok kanan bawah: asisten yang menjawab pertanyaan tentang data di aplikasi dan cara memakainya.
 

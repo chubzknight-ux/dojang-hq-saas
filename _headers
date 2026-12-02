@@ -32,3 +32,7 @@
   Cache-Control: no-cache
 /css/*
   Cache-Control: no-cache
+/beranda
+  Cache-Control: no-cache
+/beranda.html
+  Cache-Control: no-cache
