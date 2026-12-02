@@ -128,6 +128,28 @@ Video cara memakai fitur ada di folder `panduan/` (11 video, bahasa Indonesia) d
 | 08 | Perpanjang langganan |
 | 07 | Super Admin: klien & pembayaran |
 
+## 💬 Tanya Dojang (chatbot)
+Tombol **💬 Tanya** di pojok kanan bawah: asisten yang menjawab pertanyaan tentang data di aplikasi dan cara memakainya.
+
+| Siapa | Bisa bertanya tentang |
+|---|---|
+| Admin klub | Semua data klubnya: murid, kehadiran 30 hari, iuran & tunggakan (6 bulan), nilai, siap ujian, jadwal, pengumuman, Latihan TC |
+| Pelatih | Hanya murid di unitnya; tanpa iuran dan nomor WA |
+| Orang tua (Portal) | Hanya anaknya (setelah verifikasi nama anak): kehadiran, iuran, nilai, catatan pelatih, jadwal, pengumuman, TC |
+| Super Admin | Daftar klien: paket, masa aktif, jumlah murid |
+| Belum masuk | Hanya cara memakai aplikasi |
+
+- **Hanya membaca.** Chatbot tidak bisa mengubah data; bila diminta, ia menjelaskan langkahnya di aplikasi.
+- **Aman per klub:** data diambil lewat API yang sama dengan aplikasi (`/api/all`, `/api/staff`, `/api/portal`) memakai login pengguna itu sendiri, jadi cakupannya persis sama dengan yang ia lihat di aplikasi. Nomor WA tidak pernah dikirim ke layanan AI. Diuji di `tests/chat.test.js`.
+- **Layanan AI:** sama dengan Analisa Video (Workers AI `AI`, `ANTHROPIC_API_KEY`, atau `GEMINI_API_KEY`). Tanpa semuanya, chatbot tetap jalan dan menjawab dari panduan (pencarian kata kunci).
+- Variabel opsional:
+  - `CHAT_PROVIDER` — `cf` / `claude` / `gemini` (bawaan: ikut `ANALYZE_PROVIDER`, lalu yang tersedia)
+  - `CHAT_MODEL` — model Claude (bawaan `claude-opus-5-5`; isi `claude-haiku-5-5` untuk biaya jauh lebih murah), `CHAT_EFFORT` (bawaan `low`)
+  - `CHAT_CF_MODEL` — model Workers AI (bawaan sama dengan Analisa Video)
+  - `CHAT_DAILY_LIMIT` — pertanyaan per klub per hari (bawaan 150; orang tua ikut dihitung ke klubnya). Setelah habis, chatbot menjawab dari panduan.
+  - `CHAT_ANON_DAILY` — pertanyaan tanpa login per hari untuk seluruh aplikasi (bawaan 300)
+- Panduan yang dipakai chatbot ada di `functions/api/_help.js`. Perbarui bila menu atau alur aplikasi berubah.
+
 ## 🧠 Log teknis & penyetelan otomatis (Analisa Video)
 - Tiap analisa video mengirim log anonim ke `/api/techlog`: angka titik tubuh (13 titik, tanpa gambar, nama, atau ID murid), penyebab frame ditolak, dan hasil analisa. Error aplikasi (maks. 5 per sesi) juga dicatat. Kamera live hanya mengirim ringkasan.
 - Menu Super Admin **🧠 Log Teknis & Penyetelan**: satu klik **Pelajari log & setel otomatis** menguji ulang rekaman di log dengan berbagai ambang penyaring, memilih ambang terbaik dalam batas aman, menerapkannya ke semua klien, lalu menghapus log yang sudah dipakai. **Kembalikan setelan sebelumnya** membatalkannya.

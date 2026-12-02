@@ -671,6 +671,8 @@ if(params.has("panduan")){
   const ptFor=id=>ptMap()[String(id||"").toLowerCase()]||"";
   const ptSave=(ids,tok)=>{const m=ptMap();(ids||[]).forEach(x=>{m[String(x).toLowerCase()]=tok});try{localStorage.setItem(PT_KEY,JSON.stringify(m))}catch(e){}};
   const ptDrop=id=>{const m=ptMap();delete m[String(id||"").toLowerCase()];try{localStorage.setItem(PT_KEY,JSON.stringify(m))}catch(e){}};
+  // chatbot Tanya Dojang (js/tanya.js): orang tua yang sudah verifikasi nama anak bisa bertanya tentang data anaknya
+  window.__chatCtx=()=>{const t=ptFor(portalId);return t?{role:"ortu",headers:{"X-Portal-Token":t},portal:portalId}:{role:"tamu",headers:{}}};
   function renderPortalVerify(errMsg){
     const lu=getLogoUri(),keep=(document.getElementById("pvName")||{}).value||"";
     $("#app").innerHTML=`${langBarHtml()}<div class="sec" style="max-width:440px;margin:24px auto 0"><div style="text-align:center"><img class="hero-logo" src="${lu}" style="${lu?"":"display:none"};margin:0 auto 10px" alt=""></div><h2 style="text-align:center;margin-bottom:6px">${T("Portal Orang Tua","Parent Portal")}</h2><p class="mu" style="text-align:center;margin:0 0 16px">${T("Demi keamanan data anak, ketik <b>nama anak Anda</b> untuk membuka portal. Cukup sekali di HP ini.","To keep your child's data safe, type <b>your child's name</b> to open the portal. Only once on this phone.")}</p><form id="pvForm" novalidate><label for="pvName">${T("Nama anak","Child's name")}</label><input id="pvName" type="text" autocomplete="off" autocapitalize="words" maxlength="120" placeholder="${T("Contoh: Budi atau Budi Santoso","e.g. Budi or Budi Santoso")}" value="${esc(keep)}" style="font-size:16px;margin-bottom:8px"><p id="pvErr" style="color:var(--rd);font-size:13.5px;margin:0 0 10px;${errMsg?"":"display:none"}">${esc(errMsg||"")}</p><button class="btn" type="submit" id="pvBtn" style="width:100%;box-sizing:border-box;text-align:center">${T("Buka Portal","Open Portal")}</button></form><p class="mu" style="font-size:12.5px;margin:14px 0 0">${T("Punya lebih dari satu anak di dojang ini? Nama salah satu anak sudah cukup.","More than one child at this dojang? One child's name is enough.")}</p></div>`;
@@ -975,6 +977,8 @@ if(params.has("panduan")){
   let __targetClub=localStorage.getItem("dojang_target_club")||"";
   let __role="",__club=null,__saClubs=[],__saCounts={};
   let edClub=null,pendingClubLogo="",cfDelClub=null;
+  // chatbot Tanya Dojang (js/tanya.js): pakai login yang sedang aktif; di layar masuk hanya panduan cara pakai
+  window.__chatCtx=()=>{const g=document.getElementById("pinGate");if(g&&g.style.display==="flex")return{role:"tamu",headers:{}};if(ROLE==="pelatih"&&__tok)return{role:"pelatih",headers:{"X-Dojang-Token":__tok}};if(__atok||__pin)return{role:__role==="superadmin"&&!__club?"superadmin":"admin",headers:__hdr()};return{role:"tamu",headers:{}}};
   const __hdr=(extra={})=>({...(__atok?{"X-Dojang-Admin-Token":__atok}:{"X-Dojang-User":__user,"X-Dojang-Pin":__pin}),...(__targetClub?{"X-Target-Club":__targetClub}:{}),...extra});
   // Tukar username+PIN dengan token. Setelah itu PIN tidak disimpan di perangkat dan tidak dikirim lagi.
   async function __adminLogin(){
@@ -4111,7 +4115,7 @@ ${JSON.stringify(tel)}`;
 },true);
   document.addEventListener("change",async e=>{if(e.target.id!="impf")return;const f=e.target.files[0];if(!f)return;if(!db)return toast(T("Belum terhubung","Not connected"));try{const j=JSON.parse(await f.text());const dt=j.data||{};let n=0;for(const c of DCOL){for(const r of (dt[c]||[])){const {id,...rest}=r;await db.collection(c).doc(id).set(rest);n++}}toast(T("Impor selesai: ","Import complete: ")+n+T(" data"," records"));draw()}catch(x){toast(T("File tidak valid","Invalid file"))}e.target.value=""});
 }
-</script><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{updateViaCache:"none"});</script><script>
+</script><script src="/js/tanya.js?v=1" defer></script><script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{updateViaCache:"none"});</script><script>
 (function(){
   var tx=function(a,b){try{return (typeof isEN==="function"&&isEN())?b:a}catch(e){return a}};
   var standalone=function(){return (window.matchMedia&&matchMedia("(display-mode: standalone)").matches)||window.navigator.standalone===true};
