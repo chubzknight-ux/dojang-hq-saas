@@ -34,7 +34,9 @@ const ptDrop = (id) => {
 // chatbot Tanya Dojang (js/tanya.js): orang tua yang sudah verifikasi nama anak bisa bertanya tentang data anaknya
 window.__chatCtx = () => {
   const t = ptFor(portalId);
-  return t ? { role: "ortu", headers: { "X-Portal-Token": t }, portal: portalId } : { role: "tamu", headers: {} };
+  return t
+    ? { role: "ortu", headers: { "X-Portal-Token": t }, portal: portalId, scope: portalId }
+    : { role: "tamu", headers: {} };
 };
 function renderPortalVerify(errMsg) {
   const lu = getLogoUri(),

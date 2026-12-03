@@ -6,7 +6,7 @@
 //   (tanpa ?v=) supaya tetap jalan saat offline dan cache tidak menumpuk versi lama.
 // - Ikon & font: dari cache dulu (jarang berubah), diperbarui diam-diam di belakang.
 // - /api/ tidak pernah di-cache (data selalu langsung dari server).
-const CACHE = "dojang-v13";
+const CACHE = "dojang-v14";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/css/app.css", "/js/app-core.js", "/js/app-admin.js", "/js/tanya.js"];
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 

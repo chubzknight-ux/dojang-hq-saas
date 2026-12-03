@@ -70,10 +70,12 @@ body.tq-open #appVer{display:none}
 `;
 
   const ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg>';
-  let log = [], busy = false, lastRole = "", btn, panel;
-  const key = r => "tanya_log_" + r;
-  const load = r => { try { return JSON.parse(sessionStorage.getItem(key(r)) || "[]") || []; } catch (e) { return []; } };
-  const save = () => { try { sessionStorage.setItem(key(lastRole), JSON.stringify(log.slice(-30))); } catch (e) { /* abaikan */ } };
+  let log = [], busy = false, lastRole = "", lastKey = "", btn, panel;
+  // Riwayat disimpan per peran + akun/klub/anak (scope), supaya tidak terbawa ke akun atau klub lain di tab yang sama
+  const keyOf = c => "tanya_log_" + c.role + (c.scope ? "_" + String(c.scope).toLowerCase().slice(0, 120) : "");
+  const load = k => { try { return JSON.parse(sessionStorage.getItem(k) || "[]") || []; } catch (e) { return []; } };
+  const save = () => { try { if (lastKey) sessionStorage.setItem(lastKey, JSON.stringify(log.slice(-30))); } catch (e) { /* abaikan */ } };
+  const sync = c => { const k = keyOf(c); if (k !== lastKey) { lastKey = k; lastRole = c.role; log = load(k); } };
 
   function mount() {
     if (btn) return;
@@ -86,7 +88,12 @@ body.tq-open #appVer{display:none}
     panel = document.createElement("div");
     panel.id = "tq-panel"; panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "false");
     document.body.appendChild(btn); document.body.appendChild(panel);
-    place(); setInterval(place, 600);
+    place();
+    setInterval(() => {
+      place();
+      // panel terbuka lalu akun/klub berganti (mis. Super Admin pindah klub): tampilkan riwayat yang sesuai
+      if (!busy && panel.classList.contains("on") && keyOf(ctx()) !== lastKey) { sync(ctx()); render(); }
+    }, 600);
     addEventListener("resize", place); addEventListener("scroll", place, { passive: true });
     document.addEventListener("keydown", e => { if (e.key === "Escape" && panel.classList.contains("on")) close(); });
     labels();
@@ -141,7 +148,7 @@ body.tq-open #appVer{display:none}
     const end = e => {
       if (e.pointerId !== pid) return;
       pid = null;
-      if (!moved) { open(); return; }
+      if (!moved) { if (e.type === "pointerup") open(); return; }
       const r = btn.getBoundingClientRect();
       pos = { side: r.left + SIZE / 2 < innerWidth / 2 ? "l" : "r", b: Math.round(innerHeight - r.bottom) };
       try { localStorage.setItem(POS_KEY, JSON.stringify(pos)); } catch (er) { /* abaikan */ }
@@ -152,8 +159,7 @@ body.tq-open #appVer{display:none}
     btn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   }
   function open() {
-    const c = ctx();
-    if (c.role !== lastRole) { lastRole = c.role; log = load(c.role); }
+    sync(ctx());
     render();
     panel.classList.add("on"); btn.style.display = "none"; document.body.classList.add("tq-open");
     const ta = panel.querySelector("textarea"); if (ta && !matchMedia("(max-width:560px)").matches) ta.focus();
@@ -184,7 +190,8 @@ body.tq-open #appVer{display:none}
   async function send(q) {
     if (busy) return;
     const c = ctx();
-    if (c.role !== lastRole) { lastRole = c.role; log = load(c.role); }
+    sync(c);
+    const k0 = lastKey;
     log.push({ role: "user", content: q.slice(0, 1500) });
     busy = true; render();
     let reply = "", err = false, offline = false, quick = false;
@@ -196,8 +203,11 @@ body.tq-open #appVer{display:none}
       else { err = true; reply = d.error || T("Maaf, terjadi kesalahan. Coba lagi.", "Sorry, something went wrong. Please try again."); }
     } catch (e) { err = true; reply = T("Tidak ada sinyal. Coba lagi saat online.", "No connection. Try again when online."); }
     busy = false;
+    // akun/klub berganti saat menunggu jawaban: simpan jawaban ke riwayat asalnya, jangan ke yang baru
     log.push({ role: "assistant", content: reply, err, offline, quick });
-    save(); render();
+    save();
+    if (keyOf(ctx()) !== k0) { sync(ctx()); render(); return; }
+    render();
     const ta = panel.querySelector("textarea"); if (ta && !matchMedia("(max-width:560px)").matches) ta.focus();
   }
 

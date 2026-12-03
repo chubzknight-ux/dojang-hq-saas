@@ -13,11 +13,28 @@ let edClub = null,
   pendingClubLogo = "",
   cfDelClub = null;
 // chatbot Tanya Dojang (js/tanya.js): pakai login yang sedang aktif; di layar masuk hanya panduan cara pakai
+// scope: siapa & klub mana, supaya riwayat chat tidak terbawa saat ganti akun atau Super Admin pindah klub
+const __tokUser = (t) => {
+  try {
+    const b = String(t || "").split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+    return String(JSON.parse(decodeURIComponent(escape(atob(b)))).u || "");
+  } catch (e) {
+    return "";
+  }
+};
 window.__chatCtx = () => {
   const g = document.getElementById("pinGate");
   if (g && g.style.display === "flex") return { role: "tamu", headers: {} };
-  if (ROLE === "pelatih" && __tok) return { role: "pelatih", headers: { "X-Dojang-Token": __tok } };
-  if (__atok || __pin) return { role: __role === "superadmin" && !__club ? "superadmin" : "admin", headers: __hdr() };
+  if (ROLE === "pelatih" && __tok)
+    return { role: "pelatih", headers: { "X-Dojang-Token": __tok }, scope: CLUB_ID + ":" + __tokUser(__tok) };
+  if (__atok || __pin) {
+    const sa = __role === "superadmin" && !__club;
+    return {
+      role: sa ? "superadmin" : "admin",
+      headers: __hdr(),
+      scope: (sa ? "" : (__club && __club.id) || __targetClub || CLUB_ID) + ":" + __user,
+    };
+  }
   return { role: "tamu", headers: {} };
 };
 const __hdr = (extra = {}) => ({
