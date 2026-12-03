@@ -1,5 +1,6 @@
 import { J, clubRows, authenticate } from "./_auth.js";
 import { clubInfo, hitLimit, ageOf, wibToday } from "./staff.js";
+import { liburOf, bebasIuran, attSessions, unitsOf } from "./_libur.js";
 
 // ===== Pengaman Portal Orang Tua =====
 // Orang tua membuka tautan lalu mengetik NAMA ANAK sekali per perangkat. Server lalu memberi token bertanda tangan
@@ -156,7 +157,11 @@ export async function onRequestGet({ request, env }) {
   if (Array.isArray(st.paidMonths)) {
     st.paidMonths.forEach(m => { const ym = String(m || "").trim().slice(0, 7); if (ym) payMap.set(ym, true); });
   }
-  const normalizedPayments = [...payMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, lunas]) => ({ id: ym, month: ym, lunas }));
+  // bulan libur yang dibebaskan dari iuran untuk unit anak ini: ditandai libur (tidak ditagih di portal)
+  const bebasM = new Set();
+  liburOf(pengumuman).forEach(u => (Array.isArray(u.bebasIuran) ? u.bebasIuran : []).forEach(m => { const ym = String(m || "").slice(0, 7); if (/^\d{4}-\d{2}$/.test(ym) && bebasIuran(pengumuman, st.unit, ym)) bebasM.add(ym); }));
+  bebasM.forEach(ym => { if (!payMap.has(ym)) payMap.set(ym, false); });
+  const normalizedPayments = [...payMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, lunas]) => ({ id: ym, month: ym, lunas, ...(!lunas && bebasM.has(ym) ? { libur: true } : {}) }));
 
   const fk = fKey(st);
   const siblings = fk
@@ -164,7 +169,7 @@ export async function onRequestGet({ request, env }) {
     : [];
 
   // hanya data yang ditampilkan di portal orang tua (tanpa nomor WA & data internal lain)
-  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "sejak", "sk", "siap", "pct", "note", "sabukHist"];
+  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "cutiSampai", "sejak", "sk", "siap", "pct", "note", "sabukHist"];
   const student = {};
   for (const k of SHOW) if (st[k] !== undefined) student[k] = st[k];
   if (st.lahir) student.a = ageOf(st.lahir, st.a);      // usia ikut bertambah tiap tahun (tanggal lahir sendiri tidak dikirim)
@@ -172,7 +177,8 @@ export async function onRequestGet({ request, env }) {
     club: await clubInfo(env, club),
     student,
     siblings,
-    attendance: attendance.map(a => ({ id: a.id, hadir: hasId(a.ids) })),
+    // hanya sesi unit anak ini, tanpa hari libur (sebelumnya semua tanggal klub, jadi latihan unit lain & libur terhitung bolos)
+    attendance: attSessions(students, attendance, pengumuman, st),
     payments: normalizedPayments,
     evaluations: evaluations
       .filter(e => e.ev && (e.ev[sid] || e.ev[st.id]) && !(e.type === "coach_eval"))
@@ -184,7 +190,15 @@ export async function onRequestGet({ request, env }) {
       return pengumuman
         .filter(a => String(a.mulai || "") <= t && String(a.sampai || "") >= t && (!a.unit || us.has(String(a.unit).trim().toLowerCase())))
         .sort((a, b) => String(b.mulai || "").localeCompare(String(a.mulai || "")))
-        .map(a => ({ judul: String(a.judul || "").slice(0, 120), isi: String(a.isi || "").slice(0, 1500), unit: String(a.unit || "").slice(0, 40), mulai: a.mulai, sampai: a.sampai }));
+        .map(a => ({ judul: String(a.judul || "").slice(0, 120), isi: String(a.isi || "").slice(0, 1500), unit: String(a.unit || "").slice(0, 40), mulai: a.mulai, sampai: a.sampai, ...(liburOf([a]).length ? { libur: true, liburDari: a.liburDari, liburSampai: a.liburSampai } : {}) }));
+    })(),
+    // libur latihan yang belum selesai untuk unit anak ini (jadwal "kelas berikutnya" melompatinya)
+    libur: (() => {
+      const t = wibToday(), us = unitsOf(st).map(x => x.toLowerCase());
+      return liburOf(pengumuman)
+        .filter(u => u.liburSampai >= t && (!u.unit || us.includes(String(u.unit).trim().toLowerCase())))
+        .slice(0, 20)
+        .map(u => ({ libur: true, liburDari: u.liburDari, liburSampai: u.liburSampai, unit: String(u.unit || "").slice(0, 40), judul: String(u.judul || "").slice(0, 120) }));
     })(),
     // program Latihan TC yang diikuti anak ini (yang selesai lebih dari 90 hari lalu tidak ditampilkan)
     tc: (() => {

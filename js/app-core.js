@@ -302,15 +302,58 @@ const umActive = (list, unit) => {
     )
     .sort((a, b) => String(b.mulai || "").localeCompare(String(a.mulai || "")));
 };
-const umBanner = (list) =>
+// endBtn: tampilkan tombol "Akhiri" (khusus admin) untuk menurunkan pengumuman sebelum tanggalnya habis
+const umBanner = (list, endBtn) =>
   list.length
     ? list
         .map(
           (u) =>
-            `<div class="note" role="note" style="border-left-color:#2457C5"><b>📢 ${esc(u.judul || T("Pengumuman", "Announcement"))}</b>${u.unit ? ` <span class="pill">${esc(u.unit)}</span>` : ""}${u.isi ? `<div style="white-space:pre-line;margin-top:4px">${esc(u.isi)}</div>` : ""}</div>`,
+            `<div class="note" role="note" style="border-left-color:#2457C5"><b>📢 ${esc(u.judul || T("Pengumuman", "Announcement"))}</b>${u.unit ? ` <span class="pill">${esc(u.unit)}</span>` : ""}${u.libur ? ` <span class="pill leave">🏖️ ${T("Libur", "Break")} ${esc(fmtRange(u.liburDari, u.liburSampai))}</span>` : ""}${endBtn && u.id ? ` <button type="button" class="btn ghost" style="padding:2px 10px;font-size:12.5px;margin-left:6px" data-a="umEnd" data-id="${esc(u.id)}">${T("Akhiri", "End now")}</button>` : ""}${u.isi ? `<div style="white-space:pre-line;margin-top:4px">${esc(u.isi)}</div>` : ""}</div>`,
         )
         .join("")
     : "";
+// ===== Libur latihan ===== (==LIBUR-START== diuji oleh tests/libur.test.js)
+// Pengumuman bisa ditandai libur: {libur:true, liburDari, liburSampai, unit ("" = semua unit), bebasIuran:["YYYY-MM", ...]}.
+// Tanggal libur tidak dihitung sebagai sesi (kehadiran tidak turun), kelas berikutnya melompati libur,
+// dan bulan di bebasIuran tidak ditagih. Jadi murid tidak perlu dicutikan satu per satu saat libur.
+const isYmd = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+const liburOf = (list) =>
+  (Array.isArray(list) ? list : []).filter((u) => u && u.libur && isYmd(u.liburDari) && isYmd(u.liburSampai));
+// libur yang berlaku pada tanggal d untuk salah satu unit di units (null = unit mana pun)
+const liburOn = (list, units, d) =>
+  liburOf(list).find(
+    (u) => u.liburDari <= d && u.liburSampai >= d && (!u.unit || units == null || units.indexOf(u.unit) >= 0),
+  ) || null;
+// bulan m (YYYY-MM) dibebaskan dari iuran untuk murid dengan unit utama `unit`
+const bebasIuran = (list, unit, m) =>
+  liburOf(list).some(
+    (u) => Array.isArray(u.bebasIuran) && u.bebasIuran.indexOf(m) >= 0 && (!u.unit || u.unit === (unit || "Utama")),
+  );
+// bulan-bulan yang tersentuh rentang tanggal [a, b]: [{m:"YYYY-MM", full: seluruh bulan libur}]
+const monthsIn = (a, b) => {
+  const out = [];
+  if (!isYmd(a) || !isYmd(b) || b < a) return out;
+  let y = +a.slice(0, 4),
+    mo = +a.slice(5, 7);
+  for (let i = 0; i < 24; i++) {
+    const m = y + "-" + String(mo).padStart(2, "0"),
+      last = m + "-" + String(new Date(y, mo, 0).getDate()).padStart(2, "0");
+    if (m + "-01" > b) break;
+    out.push({ m, full: a <= m + "-01" && b >= last });
+    mo++;
+    if (mo > 12) ((mo = 1), y++);
+  }
+  return out;
+};
+const ymdOf = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const fmtRange = (a, b) => (a === b ? fmtTgl(a) : fmtTgl(a) + " – " + fmtTgl(b));
+// Fungsi lompat libur untuk jadwal: (kelas, "YYYY-MM-DD") => true bila tanggal itu libur untuk unit kelas tersebut
+let LIBUR_SKIP = null;
+const liburSkipFor = (list) => {
+  const L = liburOf(list);
+  return L.length ? (c, d) => !!liburOn(L, [(c && c.unit) || "Utama"], d) : null;
+};
+// ==LIBUR-END==
 // Riwayat kenaikan sabuk (dicatat sejak fitur ini ada): [{bi, t:"YYYY-MM-DD"}]
 function beltHistHtml(s) {
   const BL = getBL(),
@@ -328,6 +371,7 @@ function beltHistHtml(s) {
 const hm = () => new Date().toTimeString().slice(0, 5);
 // Urutkan kelas dari yang paling dekat waktunya (hari & jam diketik bebas, mis. "Senin & Rabu", "18.00 – 20.00").
 // Kelas yang sedang berlangsung dianggap paling dekat; kelas yang hari/jamnya tidak terbaca ditaruh paling akhir.
+// ==CLSNEXT-START==
 const DAY_RX = [
   [1, /\b(senin|sen|monday|mon)\b/],
   [2, /\b(selasa|sel|tuesday|tue|tues)\b/],
@@ -355,16 +399,23 @@ function clsNext(c, now) {
     en = tm[1] > st ? tm[1] : st + 90,
     cur = now.getDay() * 1440 + now.getHours() * 60 + now.getMinutes();
   let best = null;
+  const skip = LIBUR_SKIP;
   days.forEach((d) => {
     let a = d * 1440 + st - cur,
       live = false;
     if (d * 1440 + en - cur <= 0) a += 10080;
     else if (a <= 0) live = true;
+    // hari libur dilompati ke minggu berikutnya (paling jauh 26 minggu)
+    for (let k = 0; skip && k < 26 && skip(c, ymdOf(new Date(now.getTime() + Math.max(a, 0) * 6e4))); k++) {
+      a += 10080;
+      live = false;
+    }
     const m = Math.max(a, 0);
     if (!best || m < best.mins) best = { mins: m, day: d, live };
   });
   return best;
 }
+// ==CLSNEXT-END==
 function clsMinsAway(c, now) {
   const r = clsNext(c, now);
   return r ? r.mins : Infinity;
@@ -379,6 +430,7 @@ function clsWhen(c) {
   if (r.live) return T("Sedang berlangsung", "In progress");
   const off = Math.floor((now.getHours() * 60 + now.getMinutes() + r.mins) / 1440),
     dn = (isEN() ? DAY_NAMES_EN : DAY_NAMES_ID)[r.day];
+  if (off >= 6) return dn + ", " + fmtTgl(ymdOf(new Date(now.getTime() + r.mins * 6e4)));
   return off === 0 ? T("Hari ini", "Today") : off === 1 ? T("Besok", "Tomorrow") + " (" + dn + ")" : dn;
 }
 const sortNextCls = (list) => {
@@ -392,7 +444,7 @@ const rp = (n) => "Rp" + (Number(n) || 0).toLocaleString("id-ID");
 const addDays = (dStr, days) => {
   const d = new Date(dStr + "T00:00:00");
   d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  return ymdOf(d); // tanggal lokal (toISOString bergeser sehari di zona WIB)
 };
 const wan = (x) => {
   x = String(x || "").replace(/[^0-9]/g, "");

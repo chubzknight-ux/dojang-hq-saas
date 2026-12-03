@@ -137,6 +137,7 @@ function cleanAttendance(user, id, d, scope) {
 
 // ===== Pembatasan unit: akun bisa dibatasi ke unit tertentu (kosong = semua unit) =====
 export const wibToday = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+export const addDaysYmd = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 // Usia dari tanggal lahir (YYYY-MM-DD, tanggal WIB). Kalau kosong/tidak valid pakai angka usia lama.
 export function ageOf(lahir, fb) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(lahir || ""));
@@ -321,10 +322,13 @@ export async function onRequestGet({ request, env }) {
       delete d.wa; delete d.ratingSummary;
       out.coaches.push({ id, ...d });
     } else if (coll === "pengumuman") {
-      // pelatih hanya melihat yang belum berakhir, untuk semua unit atau unit yang diberikan kepadanya
-      if (String(d.sampai || "") < wibToday()) continue;
+      // pelatih hanya melihat yang belum berakhir, untuk semua unit atau unit yang diberikan kepadanya.
+      // Libur latihan setahun terakhir tetap dikirim (tanpa tampil, karena tanggal tampilnya sudah lewat) supaya
+      // persentase kehadiran di aplikasi pelatih juga tidak menghitung hari libur.
+      const isLib = !!d.libur && /^\d{4}-\d{2}-\d{2}$/.test(String(d.liburDari || "")) && /^\d{4}-\d{2}-\d{2}$/.test(String(d.liburSampai || ""));
+      if (String(d.sampai || "") < wibToday() && !(isLib && String(d.liburSampai) >= addDaysYmd(wibToday(), -400))) continue;
       if (scope && d.unit && !scope.units.has(unitKey(d.unit))) continue;
-      out.pengumuman.push({ id, judul: clip(d.judul, 120), isi: clip(d.isi, 1500), unit: clip(d.unit, 40), mulai: clip(d.mulai, 10), sampai: clip(d.sampai, 10) });
+      out.pengumuman.push({ id, judul: clip(d.judul, 120), isi: clip(d.isi, 1500), unit: clip(d.unit, 40), mulai: clip(d.mulai, 10), sampai: clip(d.sampai, 10), ...(isLib ? { libur: true, liburDari: clip(d.liburDari, 10), liburSampai: clip(d.liburSampai, 10) } : {}) });
     } else if (coll === "tc") {
       // program TC: pelatih yang dibatasi unit hanya melihat peserta dari unitnya
       let pes = Array.isArray(d.peserta) ? d.peserta.map(String) : [];

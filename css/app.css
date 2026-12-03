@@ -415,9 +415,13 @@ label.tg {
   font-weight: 700;
   border: 1px solid rgba(245, 200, 66, 0.35);
 }
-:root[data-theme="dark"] .pill.leave,
-:root:not([data-theme="light"]) .pill.leave {
+:root[data-theme="dark"] .pill.leave {
   color: #f5c842;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pill.leave {
+    color: #f5c842;
+  }
 }
 .note {
   background: var(--tint);

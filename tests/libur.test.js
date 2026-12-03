@@ -1,0 +1,151 @@
+// Test libur latihan: pengumuman bertanda libur membuat tanggal libur tidak dihitung sebagai sesi (kehadiran tidak turun),
+// bulan bebas iuran tidak ditagih, dan jadwal "kelas berikutnya" melompati libur. Jalankan: node --test
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { HAS_SQLITE, world } = require("./_harness.js");
+const html = require("./_src.js").appSource();
+
+const opt = { skip: HAS_SQLITE ? false : "butuh Node 22.5+ (node:sqlite)" };
+const block = (a, b) => {
+  const i = html.indexOf(a), j = html.indexOf(b, i);
+  assert.ok(i >= 0 && j > i, "blok " + a + " ditemukan");
+  return html.slice(i, j).replace(/^[^\n]*\n/, ""); // tanpa baris penanda
+};
+// helper klien (app-core.js + attCalc di app-admin.js) dijalankan apa adanya di sandbox
+function client() {
+  const code = block("==LIBUR-START==", "==LIBUR-END==") + "\n" +
+    block("==CLSNEXT-START==", "==CLSNEXT-END==") + "\n" + block("==ATTCALC-START==", "==ATTCALC-END==") +
+    "\n;({ liburOn, bebasIuran, monthsIn, liburSkipFor, clsNext, attCalc, setSkip: (f) => (LIBUR_SKIP = f) })";
+  const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x) });
+  return vm.runInContext(code, ctx);
+}
+const libA = { id: "l1", libur: true, liburDari: "2026-11-28", liburSampai: "2026-11-30", unit: "A", bebasIuran: ["2026-11"] };
+
+test("klien: bulan dalam rentang libur dan libur per unit", () => {
+  const c = client();
+  assert.deepEqual(JSON.parse(JSON.stringify(c.monthsIn("2026-12-20", "2027-01-31"))), [{ m: "2026-12", full: false }, { m: "2027-01", full: true }]);
+  assert.ok(c.liburOn([libA], ["A"], "2026-11-29"));
+  assert.equal(c.liburOn([libA], ["B"], "2026-11-29"), null, "libur unit A tidak berlaku untuk unit B");
+  assert.equal(c.liburOn([libA], [], "2026-11-29"), null, "tampilan semua unit: hanya libur semua unit");
+  assert.ok(c.liburOn([{ ...libA, unit: "" }], ["B"], "2026-11-29"), "libur semua unit berlaku untuk unit mana pun");
+  assert.equal(c.liburOn([{ ...libA, libur: false }], ["A"], "2026-11-29"), null, "pengumuman biasa bukan libur");
+  assert.equal(c.bebasIuran([libA], "A", "2026-11"), true);
+  assert.equal(c.bebasIuran([libA], "B", "2026-11"), false);
+  assert.equal(c.bebasIuran([libA], "A", "2026-12"), false);
+});
+
+test("klien: kehadiran dihitung per unit sendiri dan tanpa hari libur", () => {
+  const c = client();
+  const L = [{ id: "a", unit: "A" }, { id: "b", unit: "B" }, { id: "c", unit: "A" }, { id: "d", unit: "A", sejak: "2026-11-10" }];
+  const A = [
+    { id: "2026-11-02", ids: { a: true, b: true, c: true } },
+    { id: "2026-11-09", ids: { a: true } },
+    { id: "2026-11-16", ids: { b: true, d: true } }, // d hadir: sesi unit A juga
+    { id: "2026-11-23", ids: { b: true } },          // hanya unit B latihan: bukan sesi unit A
+    { id: "2026-11-29", ids: { c: true } }           // libur unit A, c tetap datang
+  ];
+  const r = c.attCalc(L, A, [libA]);
+  assert.deepEqual({ ...r.get("a") }, { h: 2, n: 3, pct: 67 }, "a: sesi A = 02, 09, 16 (29 libur, 23 unit B)");
+  assert.deepEqual({ ...r.get("c") }, { h: 2, n: 4, pct: 50 }, "c: hari libur yang ia hadiri tetap dihitung hadir");
+  assert.deepEqual({ ...r.get("b") }, { h: 3, n: 3, pct: 100 });
+  assert.deepEqual({ ...r.get("d") }, { h: 1, n: 1, pct: 100 }, "d: sesi sebelum mulai berlatih tidak dihitung");
+  // tanpa libur, tanggal 29 jadi sesi unit A dan a dianggap tidak hadir
+  assert.equal(c.attCalc(L, A, []).get("a").n, 4);
+  // per bulan
+  assert.equal(c.attCalc(L, A, [libA], "2026-12").get("a").n, 0);
+});
+
+test("klien: kelas berikutnya melompati hari libur", () => {
+  const c = client();
+  const cls = { h: "Senin", j: "16.00-17.30", unit: "A" };
+  const now = new Date(2026, 11, 7, 10, 0); // Senin 7 Des 2026 pukul 10.00
+  assert.equal(c.clsNext(cls, now).mins, 360);
+  c.setSkip(c.liburSkipFor([{ libur: true, liburDari: "2026-12-07", liburSampai: "2026-12-13", unit: "A" }]));
+  assert.equal(c.clsNext(cls, now).mins, 7 * 1440 + 360, "Senin depan");
+  assert.equal(c.clsNext({ ...cls, unit: "B" }, now).mins, 360, "unit lain tidak libur");
+  c.setSkip(c.liburSkipFor([]));
+  assert.equal(c.clsNext(cls, now).mins, 360);
+});
+
+test("server: sesi kehadiran portal tanpa libur dan tanpa latihan unit lain", async () => {
+  const L = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "_libur.js")).href);
+  const students = [{ id: "a", unit: "A" }, { id: "b", unit: "B" }];
+  const att = [
+    { id: "2026-11-02", ids: { a: true, b: true } },
+    { id: "2026-11-09", ids: { b: true } },
+    { id: "2026-11-16", ids: { b: true } },
+    { id: "2026-11-23", ids: { A_lain: true } }
+  ];
+  students.push({ id: "A_lain", unit: "A" });
+  att.push({ id: "2026-11-29", ids: { A_lain: true } });
+  const s = L.attSessions(students, att, [libA], students[0]);
+  assert.deepEqual(s, [{ id: "2026-11-02", hadir: true }, { id: "2026-11-23", hadir: false }]);
+});
+
+test("portal: libur tidak menurunkan kehadiran, bulan libur tidak ditagih, jadwal libur dikirim", opt, async () => {
+  const { call, login } = await world();
+  const G = await login("garuda", "pin-garuda-1", "1.1.1.1");
+  const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+  const plus = (n) => new Date(Date.parse(today + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+  const put = async (coll, id, body) => assert.equal((await call("PUT", "/api/docs/" + coll + "/" + id, { headers: G, body })).status, 200, coll + "/" + id);
+  await put("students", "s-a", { n: "Andi", unit: "A", sejak: "2026-10-01" });
+  await put("students", "s-b", { n: "Bima", unit: "B" });
+  await put("students", "s-c", { n: "Caca", unit: "A" });
+  await put("attendance", "2026-11-02", { ids: { "s-a": true, "s-c": true } });
+  await put("attendance", "2026-11-16", { ids: { "s-b": true } });   // latihan unit B saja
+  await put("attendance", "2026-11-29", { ids: { "s-c": true } });   // libur unit A, Caca tetap datang
+  await put("payments", "2026-10", { ids: { "s-a": true } });
+  await put("pengumuman", "lib1", { judul: "Libur", mulai: "2026-11-20", sampai: "2026-11-30", ...libA });
+  await put("pengumuman", "lib2", { judul: "Libur Natal", unit: "", mulai: today, sampai: plus(10), libur: true, liburDari: plus(5), liburSampai: plus(10), bebasIuran: [] });
+  const r = await call("GET", "/api/portal?id=s-a", { headers: G });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.attendance, [{ id: "2026-11-02", hadir: true }], "hanya sesi unit A, tanpa libur");
+  const nov = r.body.payments.find((p) => p.month === "2026-11");
+  assert.deepEqual(nov, { id: "2026-11", month: "2026-11", lunas: false, libur: true });
+  assert.equal(r.body.payments.find((p) => p.month === "2026-10").lunas, true);
+  assert.deepEqual(r.body.libur.map((x) => x.liburDari), [plus(5)], "libur yang belum selesai untuk jadwal");
+  const ann = r.body.announcements.find((x) => x.judul === "Libur Natal");
+  assert.equal(ann.libur, true);
+  // murid unit B: bulan libur unit A tetap ditagih
+  const rb = await call("GET", "/api/portal?id=s-b", { headers: G });
+  assert.equal((rb.body.payments.find((p) => p.month === "2026-11") || {}).libur, undefined);
+});
+
+test("chatbot admin: bulan bebas iuran tidak dihitung tunggakan, hari libur bukan sesi", async () => {
+  const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
+  const today = "2026-12-03";
+  const raw = {
+    data: {
+      students: [{ id: "a", n: "Andi", unit: "A", sejak: "2026-10-01" }, { id: "b", n: "Bima", unit: "B", sejak: "2026-10-01" }],
+      attendance: [{ id: "2026-11-20", ids: { a: true, b: true } }, { id: "2026-11-29", ids: { a: true } }],
+      payments: [{ id: "2026-11", ids: {} }, { id: "2026-12", ids: {} }],
+      pengumuman: [libA]
+    }
+  };
+  const F = chat.clubFacts("admin", raw, today);
+  const a = F.list.find((x) => x.id === "a"), b = F.list.find((x) => x.id === "b");
+  assert.deepEqual(a.owed, ["2026-12"], "November libur unit A: tidak ditagih");
+  assert.deepEqual(b.owed.sort(), ["2026-11", "2026-12"]);
+  assert.equal(F.unitSes.get("A"), 1, "tanggal libur tidak dihitung sesi unit A");
+});
+
+test("pelatih: data libur ikut terkirim (juga libur yang sudah lewat) untuk hitung kehadiran", opt, async () => {
+  const { call, login } = await world();
+  const G = await login("garuda", "pin-garuda-1", "1.1.1.1");
+  const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+  const minus = (n) => new Date(Date.parse(today + "T00:00:00Z") - n * 864e5).toISOString().slice(0, 10);
+  await call("PUT", "/api/docs/pengumuman/old", { headers: G, body: { judul: "Libur lalu", mulai: minus(30), sampai: minus(20), libur: true, liburDari: minus(25), liburSampai: minus(20) } });
+  await call("PUT", "/api/docs/pengumuman/info", { headers: G, body: { judul: "Info lama", mulai: minus(30), sampai: minus(20) } });
+  await call("POST", "/api/staff", { headers: G, body: { action: "save", username: "pel-x", name: "Pelatih X", password: "rahasia123", perm: { absen: true } } });
+  const lg = await call("POST", "/api/staff", { body: { action: "login", club: "garuda", username: "pel-x", password: "rahasia123" }, ip: "3.3.3.4" });
+  const r = await call("GET", "/api/staff", { headers: { "X-Dojang-Token": lg.body.token } });
+  assert.equal(r.status, 200);
+  const p = r.body.pengumuman || (r.body.data || {}).pengumuman;
+  assert.ok(Array.isArray(p));
+  const old = p.find((x) => x.id === "old" || x.judul === "Libur lalu");
+  assert.ok(old && old.libur && old.liburDari === minus(25), "libur lalu terkirim dengan tanggalnya");
+  assert.ok(!p.some((x) => x.judul === "Info lama"), "pengumuman biasa yang sudah lewat tetap tidak dikirim");
+});

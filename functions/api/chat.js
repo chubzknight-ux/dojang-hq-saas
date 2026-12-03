@@ -21,6 +21,7 @@ import * as allApi from "./all.js";
 import * as staffApi from "./staff.js";
 import * as portalApi from "./portal.js";
 import { llmChat, chatProvider } from "./_llm.js";
+import { liburOn, bebasIuran } from "./_libur.js";
 import { helpText, searchHelp } from "./_help.js";
 
 const BELTS = ["Putih", "Kuning", "Kuning strip", "Hijau", "Hijau strip", "Biru", "Biru strip", "Merah", "Merah strip 1", "Merah strip 2", "Hitam"];
@@ -89,7 +90,7 @@ export function clubContext(role, raw, today) {
   if (cls.length) L.push("Jadwal latihan:\n- " + cls.join("\n- "));
   const coaches = (d.coaches || []).map(c => s(c.name || c.id, 60)).filter(Boolean);
   if (coaches.length) L.push("Pelatih: " + coaches.join(", "));
-  const ann = (d.pengumuman || []).filter(a => String(a.sampai || "9999") >= today).slice(0, 10).map(a => `${s(a.judul, 100)} (${s(a.unit, 40) || "semua unit"}, ${s(a.mulai, 10)} s/d ${s(a.sampai, 10)}): ${s(a.isi, 300)}`);
+  const ann = (d.pengumuman || []).filter(a => String(a.sampai || "9999") >= today).slice(0, 10).map(a => `${s(a.judul, 100)} (${s(a.unit, 40) || "semua unit"}, ${s(a.mulai, 10)} s/d ${s(a.sampai, 10)})${a.libur ? ` [LIBUR LATIHAN ${s(a.liburDari, 10)} s/d ${s(a.liburSampai, 10)}: tidak dihitung bolos${Array.isArray(a.bebasIuran) && a.bebasIuran.length ? ", bebas iuran " + a.bebasIuran.map(m => s(m, 7)).join(", ") : ""}]` : ""}: ${s(a.isi, 300)}`);
   if (ann.length) L.push("Pengumuman aktif:\n- " + ann.join("\n- "));
 
   const F = clubFacts(role, raw, today);
@@ -130,7 +131,7 @@ export function clubContext(role, raw, today) {
 export function clubFacts(role, raw, today) {
   const d = role === "pelatih" ? raw : (raw.data || {});
   const students = (d.students || []).slice(0, MAX_STUDENTS);
-  const attendance = d.attendance || [], payments = d.payments || [], evaluations = d.evaluations || [];
+  const attendance = d.attendance || [], payments = d.payments || [], evaluations = d.evaluations || [], peng = d.pengumuman || [];
   const from30 = addDays(today, -30), ym = ymOf(today);
   // kehadiran 30 hari terakhir: sesi = tanggal ada murid unit itu yang hadir
   const unitOfId = new Map(students.map(st => [String(st.id), unitsOf(st)]));
@@ -141,8 +142,11 @@ export function clubFacts(role, raw, today) {
     for (const id of truthyIds(a.ids)) {
       if (!lastBy.has(id) || lastBy.get(id) < date) lastBy.set(id, date);
       if (!in30) continue;
+      // hari libur latihan (pengumuman libur) tidak dihitung sebagai sesi, supaya kehadiran tidak turun karena libur
+      const us = (unitOfId.get(id) || []).filter(u => !liburOn(peng, [u], date));
+      if (!us.length) continue;
       presentBy.set(id, (presentBy.get(id) || 0) + 1);
-      for (const u of unitOfId.get(id) || []) (unitDates.get(u) || unitDates.set(u, new Set()).get(u)).add(date);
+      for (const u of us) (unitDates.get(u) || unitDates.set(u, new Set()).get(u)).add(date);
     }
   }
   // iuran: bulan yang dicatat klub, maks. 6 bulan terakhir (bulan ini selalu dihitung)
@@ -157,7 +161,7 @@ export function clubFacts(role, raw, today) {
     const id = String(st.id), us = unitsOf(st);
     const paidM = m => (payMonths.get(m) || new Set()).has(id) || (Array.isArray(st.paidMonths) && st.paidMonths.some(x => ymOf(x) === m));
     const start = ymOf(st.sejak) || "0000-00";
-    const owed = role === "admin" && !st.cuti ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m)) : [];
+    const owed = role === "admin" && !st.cuti ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m) && !bebasIuran(peng, st.unit, m)) : [];
     return { st, id, us, ses: Math.max(0, ...us.map(u => (unitDates.get(u) || new Set()).size)), hadir: presentBy.get(id) || 0, last: lastBy.get(id) || "", evalDate: lastEval.get(id) || "", owed };
   });
   return { list, ym, unitSes: new Map([...unitDates].map(([u, ds]) => [u, ds.size])) };
@@ -206,7 +210,8 @@ export function quickAnswer(role, raw, q, today) {
     if (is("jadwal")) {
       const cls = d.classes || [];
       if (!cls.length) return "Belum ada jadwal kelas. Tambahkan di menu Jadwal & Unit.";
-      return "Jadwal latihan:\n" + nameList(cls, c => `- ${s(c.unit || "Utama", 40)}: ${dayLbl(c)}${c.p ? " (" + s(c.p, 60) + ")" : ""}`, 40);
+      const lib = (d.pengumuman || []).filter(a => a && a.libur && String(a.liburSampai || "") >= today).map(a => `- ${s(a.liburDari, 10)} s/d ${s(a.liburSampai, 10)} (${s(a.unit, 40) || "semua unit"})${a.judul ? ": " + s(a.judul, 80) : ""}`);
+      return "Jadwal latihan:\n" + nameList(cls, c => `- ${s(c.unit || "Utama", 40)}: ${dayLbl(c)}${c.p ? " (" + s(c.p, 60) + ")" : ""}`, 40) + (lib.length ? "\n\nLibur latihan:\n" + lib.join("\n") : "");
     }
     if (is("jumlah")) {
       const per = new Map();
@@ -236,7 +241,8 @@ export function quickAnswer(role, raw, q, today) {
     if (is("jadwal")) {
       const us = new Set(unitsOf(st).map(x => x.toLowerCase()));
       const cls = (raw.classes || []).filter(c => us.has(s(c.unit || "Utama", 40).toLowerCase()));
-      return cls.length ? `Jadwal latihan ${name}:\n` + cls.map(c => "- " + dayLbl(c)).join("\n") : "Jadwal latihan belum diisi oleh dojang.";
+      const lib = (raw.libur || []).map(u => `- ${s(u.liburDari, 10)} s/d ${s(u.liburSampai, 10)}${u.judul ? ": " + s(u.judul, 80) : ""}`);
+      return (cls.length ? `Jadwal latihan ${name}:\n` + cls.map(c => "- " + dayLbl(c)).join("\n") : "Jadwal latihan belum diisi oleh dojang.") + (lib.length ? "\n\nLibur latihan:\n" + lib.join("\n") : "");
     }
     if (is("siap")) return st.siap ? `${name} sudah ditandai siap ujian kenaikan sabuk. 🎉` : `${name} belum ditandai siap ujian. Pelatih menandainya bila nilai dan kehadiran sudah cukup.`;
     if (is("umum")) {
@@ -251,7 +257,7 @@ export function quickAnswer(role, raw, q, today) {
 // Bulan iuran anak yang belum lunas: hanya sejak anak mulai berlatih, sampai bulan ini, maks. 6 bulan terakhir
 function unpaidMonths(raw, today) {
   const st = raw.student || {}, start = ymOf(st.sejak) || "0000-00", ym = ymOf(today);
-  return (raw.payments || []).filter(p => !p.lunas && String(p.month) >= start && String(p.month) <= ym).map(p => String(p.month)).slice(-6);
+  return (raw.payments || []).filter(p => !p.lunas && !p.libur && String(p.month) >= start && String(p.month) <= ym).map(p => String(p.month)).slice(-6);
 }
 
 export function portalContext(raw, today) {
@@ -267,7 +273,7 @@ export function portalContext(raw, today) {
   const h30 = hadir.filter(x => x >= addDays(today, -30) && x <= today);
   L.push(`Kehadiran: ${h30.length}x dalam 30 hari terakhir, total ${hadir.length}x tercatat. Tanggal hadir terakhir: ${hadir.slice(-8).join(", ") || "-"}`);
   const start = ymOf(st.sejak) || "0000-00", ymNow = ymOf(today);
-  const pays = (raw.payments || []).filter(p => String(p.month) >= start && String(p.month) <= ymNow).slice(-6).map(p => `${p.month} ${p.lunas ? "lunas" : "belum"}`);
+  const pays = (raw.payments || []).filter(p => String(p.month) >= start && String(p.month) <= ymNow).slice(-6).map(p => `${p.month} ${p.lunas ? "lunas" : p.libur ? "libur (tidak ditagih)" : "belum"}`);
   if (pays.length) L.push("Iuran" + (st.cuti ? " (anak sedang cuti, tidak ditagih selama cuti)" : "") + ": " + pays.join(", "));
   const evs = (raw.evaluations || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 3)
     .map(e => `${s(e.date, 10)} oleh ${s(e.coach, 40)}: ` + Object.entries(e).filter(([k, v]) => !["id", "date", "coach"].includes(k) && (typeof v === "number" || (typeof v === "string" && v))).map(([k, v]) => `${s(k, 14)} ${s(v, 160)}`).join(", "));
@@ -277,6 +283,8 @@ export function portalContext(raw, today) {
   if (cls.length) L.push("Jadwal latihan anak: " + cls.join("; "));
   const ann = (raw.announcements || []).map(a => `${s(a.judul, 100)} (${s(a.mulai, 10)} s/d ${s(a.sampai, 10)}): ${s(a.isi, 300)}`);
   if (ann.length) L.push("Pengumuman:\n- " + ann.join("\n- "));
+  const lib = (raw.libur || []).map(u => `${s(u.liburDari, 10)} s/d ${s(u.liburSampai, 10)}${u.judul ? " (" + s(u.judul, 80) + ")" : ""}`);
+  if (lib.length) L.push("LIBUR latihan (tidak ada latihan, tidak dihitung bolos): " + lib.join("; "));
   const tc = (raw.tc || []).map(t => `${s(t.nama, 80)} ${s(t.mulai, 10)} s/d ${s(t.sampai, 10)}, ${s(t.h, 40)} ${s(t.j, 30)} di ${s(t.l, 60)} — hadir ${t.hadir}/${t.sesi} sesi`);
   if (tc.length) L.push("Latihan TC yang diikuti:\n- " + tc.join("\n- "));
   return L.join("\n");
