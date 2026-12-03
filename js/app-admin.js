@@ -893,6 +893,37 @@ const uTag = (s) =>
     : slug(s.unit) !== slug(curUnit)
       ? ` <span class="pill" title="${T("Unit utama. Murid ini ikut latihan juga di unit ini.", "Home unit. This student also trains in this unit.")}">↔ ${esc(s.unit)}</span>`
       : "") + klsPill(s);
+// Tanda libur di baris murid: murid unit yang sedang libur tetap aktif (tidak perlu dicutikan),
+// tanda ini menunjukkan liburnya sudah ditangani (kehadiran tidak turun, jadwal melompati libur, iuran sesuai pengumuman).
+const liburPill = (s) => {
+  const t = ymd(),
+    u = liburAktif(Um, unitsOf(s), t);
+  if (!u) return "";
+  const lbl =
+    u.liburDari <= t
+      ? T("Libur s/d", "Break until") + " " + fmtTgl(u.liburSampai)
+      : T("Libur", "Break") + " " + fmtRange(u.liburDari, u.liburSampai);
+  return ` <span class="pill leave" title="${esc(T("Dari pengumuman libur" + (u.unit ? " unit " + u.unit : " semua unit") + ". Murid tetap aktif, tidak perlu dicutikan: kehadiran tidak turun dan jadwal melompati hari libur.", "From a break announcement" + (u.unit ? " for unit " + u.unit : " for all units") + ". The student stays active, no need for leave: attendance does not drop and the schedule skips break days."))}">🏖️ ${esc(lbl)}</span>`;
+};
+// Catatan di atas daftar murid: unit mana yang sedang / akan libur dan berapa murid aktifnya
+const liburNoteMur = (act) => {
+  const t = ymd(),
+    seen = new Map();
+  act.forEach((s) => {
+    const u = liburAktif(Um, unitsOf(s), t);
+    if (!u) return;
+    const k = u.id || u.liburDari + "|" + u.unit;
+    if (!seen.has(k)) seen.set(k, { u, n: 0 });
+    seen.get(k).n++;
+  });
+  if (!seen.size) return "";
+  return `<div class="note" role="note" style="margin:10px 0 0">${[...seen.values()]
+    .map(
+      ({ u, n }) =>
+        `🏖️ <b>${esc(u.unit ? T("Unit " + u.unit, u.unit + " unit") : T("Semua unit", "All units"))}</b> ${esc(u.liburDari <= t ? T("libur s/d " + fmtTgl(u.liburSampai), "on break until " + fmtTgl(u.liburSampai)) : T("libur " + fmtRange(u.liburDari, u.liburSampai), "break " + fmtRange(u.liburDari, u.liburSampai)))}: ${n} ${T("murid tetap aktif, tidak perlu dicutikan.", "students stay active, no need to put them on leave.")}`,
+    )
+    .join("<br>")}<br><span class="mu" style="font-size:12.5px">${T("Selama libur kehadiran tidak turun dan jadwal melompati hari libur. Iuran mengikuti centang di pengumuman. Untuk cuti per anak (alasan pribadi), pakai Cutikan beberapa murid.", "During the break attendance does not drop and the schedule skips break days. Tuition follows the ticks in the announcement. For individual leave (personal reasons), use Put several on leave.")}</span></div>`;
+};
 const unitPills = (s) =>
   `<span class="pill">${esc(s.unit)}</span>` +
   (s.unit2 || [])
@@ -2814,7 +2845,7 @@ V.mur = () => {
   const activeListHtml = act
     .map((s) => {
       const sibs = getSiblings(s);
-      return `<div class="row" data-srow="1" data-name="${esc(s._n.toLowerCase())}" data-kls="${esc(s.kls || "")}" data-bi="${s.bi}" style="flex-wrap:wrap">${pickBox(s, "cuti")}<span style="flex:1 1 0;min-width:0"><span class="dot" style="background:${s.c}"></span><b><button type="button" class="lnk" data-lid="${s.id}" title="${T("Lihat laporan murid", "View student report")}">${s.n}</button></b> ${unitPills(s)} ${s.gender ? `<span class="pill">${isEN() ? (s.gender === "Laki-laki" ? "M" : "F") : s.gender === "Laki-laki" ? "L" : "P"}</span>` : ""} ${sibs.length ? `<span class="pill ok" title="${T("Saudara", "Siblings")}: ${esc(sibs.map((x) => x._n).join(", "))}">👨‍👩‍👧‍👦 ${T("Saudara", "Siblings")}: ${sibs.map((x) => esc(x._n)).join(", ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${rp(s.fee)}/${T("bln", "mo")}</span>` : ""} <span class="mu">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.a || "?"} ${T("th", "yrs")} · ${s.b}${s.foto ? (s.fotoTgl ? " · " + T("izin foto", "photo consent") + " (" + esc(s.fotoTgl) + ")" : " · " + T("izin foto", "photo consent")) : " · " + T("foto belum diizinkan", "no photo consent")}</span></span>${pickMode ? "" : rowActs(s)}</div>`;
+      return `<div class="row" data-srow="1" data-name="${esc(s._n.toLowerCase())}" data-kls="${esc(s.kls || "")}" data-bi="${s.bi}" style="flex-wrap:wrap">${pickBox(s, "cuti")}<span style="flex:1 1 0;min-width:0"><span class="dot" style="background:${s.c}"></span><b><button type="button" class="lnk" data-lid="${s.id}" title="${T("Lihat laporan murid", "View student report")}">${s.n}</button></b> ${unitPills(s)}${liburPill(s)} ${s.gender ? `<span class="pill">${isEN() ? (s.gender === "Laki-laki" ? "M" : "F") : s.gender === "Laki-laki" ? "L" : "P"}</span>` : ""} ${sibs.length ? `<span class="pill ok" title="${T("Saudara", "Siblings")}: ${esc(sibs.map((x) => x._n).join(", "))}">👨‍👩‍👧‍👦 ${T("Saudara", "Siblings")}: ${sibs.map((x) => esc(x._n)).join(", ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${rp(s.fee)}/${T("bln", "mo")}</span>` : ""} <span class="mu">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.a || "?"} ${T("th", "yrs")} · ${s.b}${s.foto ? (s.fotoTgl ? " · " + T("izin foto", "photo consent") + " (" + esc(s.fotoTgl) + ")" : " · " + T("izin foto", "photo consent")) : " · " + T("foto belum diizinkan", "no photo consent")}</span></span>${pickMode ? "" : rowActs(s)}</div>`;
     })
     .join("");
   const cutiListHtml = cuti
@@ -2830,7 +2861,7 @@ V.mur = () => {
     `<div class="top"><h1>${T("Murid", "Students")}</h1><button class="btn" data-a="add">${T("Tambah murid", "Add student")}</button></div>` +
     form +
     (uAll.length
-      ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Aktif", "Active Students")} (${actCnt}) (${esc(unitLabel())})</h2>${ROLE === "owner" && actCnt && !pickMode ? `<button class="btn ghost" data-a="pickStart" data-id="cuti">☑️ ${T("Cutikan beberapa murid", "Put several on leave")}</button>` : ""}</div>${pickMode === "cuti" ? pickPanel("cuti") : ""}<div style="height:10px"></div>${renderFilterBox(actCnt)}${actCnt ? activeListHtml : `<p class="mu">${T("Tidak ada murid aktif di filter ini.", "No active students match this filter.")}</p>`}${pickMode === "cuti" ? pickBar("cuti") : ""}</div>${cutiCnt ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Sedang Cuti", "Students on Leave")} (${cutiCnt})</h2>${ROLE === "owner" && !pickMode ? `<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-a="pickStart" data-id="aktif">☑️ ${T("Pilih untuk diaktifkan", "Select to reactivate")}</button><button class="btn ghost" data-a="aktifAll">${cfAktifAll === "all" ? T("Yakin aktifkan " + cutiCnt + " murid?", "Reactivate " + cutiCnt + " students?") : T("Aktifkan semua", "Reactivate all")}</button>${cfAktifAll === "all" ? `<button class="btn ghost" data-a="aktifAllNo">${T("Batal", "Cancel")}</button>` : ""}</span>` : ""}</div><p class="mu" style="margin:8px 0 10px">${T("Murid cuti dibebaskan dari iuran, absensi, dan penilaian. Untuk libur latihan bersama, pakai Pengumuman → libur latihan, jadi murid tidak perlu dicutikan.", "Students on leave are exempt from tuition, attendance, and evaluations. For a club-wide break, use Announcements → training break instead of leave.")}</p>${pickMode === "aktif" ? pickPanel("aktif") : ""}${cutiListHtml}${pickMode === "aktif" ? pickBar("aktif") : ""}</div>` : ""}`
+      ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Aktif", "Active Students")} (${actCnt}) (${esc(unitLabel())})</h2>${ROLE === "owner" && actCnt && !pickMode ? `<button class="btn ghost" data-a="pickStart" data-id="cuti">☑️ ${T("Cutikan beberapa murid", "Put several on leave")}</button>` : ""}</div>${pickMode === "cuti" ? pickPanel("cuti") : ""}${liburNoteMur(act)}<div style="height:10px"></div>${renderFilterBox(actCnt)}${actCnt ? activeListHtml : `<p class="mu">${T("Tidak ada murid aktif di filter ini.", "No active students match this filter.")}</p>`}${pickMode === "cuti" ? pickBar("cuti") : ""}</div>${cutiCnt ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Sedang Cuti", "Students on Leave")} (${cutiCnt})</h2>${ROLE === "owner" && !pickMode ? `<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-a="pickStart" data-id="aktif">☑️ ${T("Pilih untuk diaktifkan", "Select to reactivate")}</button><button class="btn ghost" data-a="aktifAll">${cfAktifAll === "all" ? T("Yakin aktifkan " + cutiCnt + " murid?", "Reactivate " + cutiCnt + " students?") : T("Aktifkan semua", "Reactivate all")}</button>${cfAktifAll === "all" ? `<button class="btn ghost" data-a="aktifAllNo">${T("Batal", "Cancel")}</button>` : ""}</span>` : ""}</div><p class="mu" style="margin:8px 0 10px">${T("Murid cuti dibebaskan dari iuran, absensi, dan penilaian. Untuk libur latihan bersama, pakai Pengumuman → libur latihan, jadi murid tidak perlu dicutikan.", "Students on leave are exempt from tuition, attendance, and evaluations. For a club-wide break, use Announcements → training break instead of leave.")}</p>${pickMode === "aktif" ? pickPanel("aktif") : ""}${cutiListHtml}${pickMode === "aktif" ? pickBar("aktif") : ""}</div>` : ""}`
       : f
         ? ""
         : emp()) +
@@ -3568,7 +3599,7 @@ V.iur = () => {
                 remBtn = `<span class="pill" style="margin-right:6px">${T("Digabung ke 1 WA", "Merged into 1 WA")}</span>`;
               }
             }
-            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span> ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
+            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span>${liburPill(s)} ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
           })
           .join(
             "",

@@ -18,7 +18,7 @@ const block = (a, b) => {
 function client() {
   const code = block("==LIBUR-START==", "==LIBUR-END==") + "\n" +
     block("==CLSNEXT-START==", "==CLSNEXT-END==") + "\n" + block("==ATTCALC-START==", "==ATTCALC-END==") +
-    "\n;({ liburOn, bebasIuran, monthsIn, liburSkipFor, clsNext, attCalc, cutiMonth, inCuti, setSkip: (f) => (LIBUR_SKIP = f) })";
+    "\n;({ liburOn, bebasIuran, monthsIn, liburSkipFor, clsNext, attCalc, cutiMonth, inCuti, liburAktif, setSkip: (f) => (LIBUR_SKIP = f) })";
   const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x) });
   return vm.runInContext(code, ctx);
 }
@@ -187,4 +187,19 @@ test("server: murid cuti diaktifkan lagi tercatat riwayat cutinya; bulan cuti ti
   const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
   const raw = { data: { students: [{ id: "a", n: "A", unit: "A", sejak: "2026-09-01", cutiHist: [{ dari: "2026-10-03", sampai: "2026-11-30" }] }], attendance: [], payments: [{ id: "2026-10", ids: {} }, { id: "2026-11", ids: {} }, { id: "2026-12", ids: {} }], pengumuman: [] } };
   assert.deepEqual(chat.clubFacts("admin", raw, "2026-12-03").list[0].owed, ["2026-12"], "Okt & Nov cuti: tidak ditagih");
+});
+
+test("klien: tanda libur di daftar murid (sedang berjalan / sudah diumumkan, per unit)", () => {
+  const c = client();
+  const L = [
+    { id: "a", libur: true, unit: "Chevalier", mulai: "2026-12-01", liburDari: "2026-12-05", liburSampai: "2026-12-20" },
+    { id: "b", libur: true, unit: "", mulai: "2026-12-15", liburDari: "2026-12-24", liburSampai: "2026-12-26" },
+    { id: "x", libur: true, unit: "Chevalier", mulai: "2026-11-01", liburDari: "2026-11-05", liburSampai: "2026-11-06" },
+  ];
+  assert.equal(c.liburAktif(L, ["chevalier "], "2026-12-03").id, "a", "sudah diumumkan, belum mulai");
+  assert.equal(c.liburAktif(L, ["Chevalier"], "2026-12-10").id, "a", "sedang libur");
+  assert.equal(c.liburAktif(L, ["Utama"], "2026-12-10"), null, "unit lain tidak ditandai");
+  assert.equal(c.liburAktif(L, ["Utama"], "2026-12-16").id, "b", "libur semua unit setelah diumumkan");
+  assert.equal(c.liburAktif(L, ["Utama"], "2026-12-27"), null, "libur sudah selesai");
+  assert.equal(c.liburAktif(L, ["Utama", "Chevalier"], "2026-12-18").id, "a", "unit tambahan ikut, yang paling dekat dulu");
 });

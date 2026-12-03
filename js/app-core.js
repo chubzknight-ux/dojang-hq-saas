@@ -373,6 +373,17 @@ const monthsIn = (a, b) => {
 };
 const ymdOf = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 const fmtRange = (a, b) => (a === b ? fmtTgl(a) : fmtTgl(a) + " – " + fmtTgl(b));
+// Libur yang perlu ditandai di daftar murid untuk unit-unit `units`: sedang berjalan, atau sudah diumumkan
+// (tanggal tampil sudah mulai) dan belum selesai. Yang paling dekat lebih dulu; null bila tidak ada.
+const liburAktif = (list, units, today) =>
+  liburOf(list)
+    .filter(
+      (u) =>
+        u.liburSampai >= today &&
+        (u.liburDari <= today || String(u.mulai || "9999") <= today) &&
+        (!u.unit || (units || []).some((x) => unitEq(x, u.unit))),
+    )
+    .sort((a, b) => a.liburDari.localeCompare(b.liburDari))[0] || null;
 // Fungsi lompat libur untuk jadwal: (kelas, "YYYY-MM-DD") => true bila tanggal itu libur untuk unit kelas tersebut
 let LIBUR_SKIP = null;
 const liburSkipFor = (list) => {
