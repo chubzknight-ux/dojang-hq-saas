@@ -74,7 +74,8 @@ async function __adminLogin() {
 let __cache = {},
   __subs = [],
   __rawStudents = [];
-const __rid = () => Math.random().toString(36).slice(2, 12);
+// ID dokumen baru acak dari generator kriptografi. ID murid ikut menjadi tautan Portal Orang Tua, jadi harus sulit ditebak.
+const __rid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => "abcdefghijkmnopqrstuvwxyz23456789"[b % 33]).join("");
 const __snap = (n) => {
   const rows = Array.isArray(__cache[n]) ? __cache[n] : [];
   return {
@@ -1230,7 +1231,7 @@ function buildNav() {
     ["dat", T("Data", "Data & Backup")],
   ];
   document.querySelector("nav").innerHTML =
-    `<div class="brand"><div class="brand-wrap"><img id="navLogoImg" class="brand-logo" src="${lu}" style="${lu ? "" : "display:none"}" alt="${CNE()}"><div>Dojang HQ<small>${CNE()}</small></div></div></div>` +
+    `<div class="brand"><div class="brand-wrap"><img id="navLogoImg" class="brand-logo" src="${esc(lu)}" style="${lu ? "" : "display:none"}" alt="${CNE()}"><div>Dojang HQ<small>${CNE()}</small></div></div></div>` +
     `<div class="unit-sw"><label>${T("Pilih Unit Dojang", "Select Dojang Unit")}</label><select id="unitSel" aria-label="${T("Pilih Unit Dojang", "Select Dojang Unit")}"></select></div>` +
     (() => {
       const nvm = new Map(NV),
@@ -1342,7 +1343,7 @@ V.sa = function () {
   const f = edClub;
   const prevLogo = pendingClubLogo || (f && f.logo) || "";
   const formHtml = f
-    ? `<div class="sec" style="border-top:4px solid #F2B600"><h2>${f.isEdit ? T("Ubah Data Dojang Klien: ", "Edit Client Dojang: ") + esc(f.name) : T("Tambah Dojang Klien Baru", "Add New Client Dojang")}</h2><div class="f"><div><label>${T("Nama Dojang / Klub", "Dojang / Club Name")}</label><input id="sc_name" type="text" placeholder="Contoh: Garuda Taekwondo Club" value="${esc(f.name || "")}"></div><div><label>${T("ID Unik (Slug)", "Unique Slug ID")}</label><input id="sc_id" type="text" placeholder="garuda" value="${esc(f.id || "")}" ${f.isEdit ? "readonly" : ""}></div><div><label>${T("Username Login Admin", "Admin Login Username")}</label><input id="sc_user" type="text" placeholder="garuda" value="${esc(f.adminUser || "")}"></div><div><label>${T("PIN Login Admin", "Admin Login PIN")}</label><input id="sc_pin" type="text" autocomplete="off" placeholder="${f.isEdit ? T("Kosongkan jika PIN tidak diganti", "Leave blank to keep current PIN") : "123456"}" value=""></div><div><label>${T("Nama Kepala Pelatih", "Head Coach Name")}</label><input id="sc_hc" type="text" placeholder="Sabeum Budi" value="${esc(f.headCoach || "")}"></div><div><label>${T("WhatsApp Pemilik Dojang", "Owner WhatsApp")}</label><input id="sc_wa" type="tel" placeholder="0812..." value="${esc(f.ownerWa || "")}"></div><div><label>${T("Paket Langganan", "Subscription Plan")}</label><select id="sc_plan"><option value="Basic" ${(f.plan || "Basic") === "Basic" ? "selected" : ""}>Basic (Maks 60 murid)</option><option value="Pro" ${f.plan === "Pro" ? "selected" : ""}>Pro (Unlimited murid & multi-unit)</option></select></div><div><label>${T("Masa Aktif Sampai (Tanggal)", "Expires At (Date)")}</label><input id="sc_exp" type="date" value="${esc(f.expiresAt || addDays(today, 30))}"></div><div><label>${T("Status Akun", "Account Status")}</label><select id="sc_status"><option value="active" ${(f.status || "active") === "active" ? "selected" : ""}>Aktif</option><option value="suspended" ${f.status === "suspended" ? "selected" : ""}>Suspended (Nonaktif)</option></select></div></div><div style="margin-top:14px"><label>${T("Logo Dojang Klien (PNG / JPG - opsional)", "Client Dojang Logo (PNG / JPG - optional)")}</label><input id="scLogoInp" type="file" accept="image/*">${prevLogo ? `<div style="margin-top:8px;display:flex;align-items:center;gap:12px"><img src="${prevLogo}" style="width:58px;height:58px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px"><button type="button" class="btn ghost dn" style="padding:5px 10px;font-size:12px" data-a="clearClubLogo">${T("Hapus Logo", "Remove Logo")}</button></div>` : ""}</div><p style="margin-top:16px"><button class="btn" data-a="saveClub">💾 ${T("Simpan Dojang Klien", "Save Client Dojang")}</button> <button class="btn ghost" data-a="cancelClub">${T("Batal", "Cancel")}</button></p></div>`
+    ? `<div class="sec" style="border-top:4px solid #F2B600"><h2>${f.isEdit ? T("Ubah Data Dojang Klien: ", "Edit Client Dojang: ") + esc(f.name) : T("Tambah Dojang Klien Baru", "Add New Client Dojang")}</h2><div class="f"><div><label>${T("Nama Dojang / Klub", "Dojang / Club Name")}</label><input id="sc_name" type="text" placeholder="Contoh: Garuda Taekwondo Club" value="${esc(f.name || "")}"></div><div><label>${T("ID Unik (Slug)", "Unique Slug ID")}</label><input id="sc_id" type="text" placeholder="garuda" value="${esc(f.id || "")}" ${f.isEdit ? "readonly" : ""}></div><div><label>${T("Username Login Admin", "Admin Login Username")}</label><input id="sc_user" type="text" placeholder="garuda" value="${esc(f.adminUser || "")}"></div><div><label>${T("PIN Login Admin", "Admin Login PIN")}</label><input id="sc_pin" type="text" autocomplete="off" placeholder="${f.isEdit ? T("Kosongkan jika PIN tidak diganti", "Leave blank to keep current PIN") : "123456"}" value=""></div><div><label>${T("Nama Kepala Pelatih", "Head Coach Name")}</label><input id="sc_hc" type="text" placeholder="Sabeum Budi" value="${esc(f.headCoach || "")}"></div><div><label>${T("WhatsApp Pemilik Dojang", "Owner WhatsApp")}</label><input id="sc_wa" type="tel" placeholder="0812..." value="${esc(f.ownerWa || "")}"></div><div><label>${T("Paket Langganan", "Subscription Plan")}</label><select id="sc_plan"><option value="Basic" ${(f.plan || "Basic") === "Basic" ? "selected" : ""}>Basic (Maks 60 murid)</option><option value="Pro" ${f.plan === "Pro" ? "selected" : ""}>Pro (Unlimited murid & multi-unit)</option></select></div><div><label>${T("Masa Aktif Sampai (Tanggal)", "Expires At (Date)")}</label><input id="sc_exp" type="date" value="${esc(f.expiresAt || addDays(today, 30))}"></div><div><label>${T("Status Akun", "Account Status")}</label><select id="sc_status"><option value="active" ${(f.status || "active") === "active" ? "selected" : ""}>Aktif</option><option value="suspended" ${f.status === "suspended" ? "selected" : ""}>Suspended (Nonaktif)</option></select></div></div><div style="margin-top:14px"><label>${T("Logo Dojang Klien (PNG / JPG - opsional)", "Client Dojang Logo (PNG / JPG - optional)")}</label><input id="scLogoInp" type="file" accept="image/*">${prevLogo ? `<div style="margin-top:8px;display:flex;align-items:center;gap:12px"><img src="${esc(prevLogo)}" style="width:58px;height:58px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px"><button type="button" class="btn ghost dn" style="padding:5px 10px;font-size:12px" data-a="clearClubLogo">${T("Hapus Logo", "Remove Logo")}</button></div>` : ""}</div><p style="margin-top:16px"><button class="btn" data-a="saveClub">💾 ${T("Simpan Dojang Klien", "Save Client Dojang")}</button> <button class="btn ghost" data-a="cancelClub">${T("Batal", "Cancel")}</button></p></div>`
     : "";
   const clubRows = __saClubs.length
     ? __saClubs
@@ -1356,7 +1357,7 @@ V.sa = function () {
               ? `<span class="pill warn">Expired (${esc(c.expiresAt)})</span>`
               : `<span class="pill ok">Aktif s/d ${esc(c.expiresAt || "∞")}</span>`;
           const waTagih = `Halo ${c.headCoach || "Sabeum"}, mengingatkan masa aktif langganan aplikasi *Dojang HQ* untuk *${c.name}* (${c.plan || "Basic"}) berakhir pada *${c.expiresAt || "-"}*. Perpanjang mudah (QRIS / Virtual Account / e-wallet / transfer) lewat tautan ini: ${location.origin}/?bayar=1&club=${c.id}\n\nAgar akses admin & portal orang tua tetap aktif. Terima kasih! 🙏`;
-          return `<div class="row" style="flex-wrap:wrap;gap:12px"><div style="display:flex;align-items:center;gap:12px;flex:1 1 280px">${c.logo ? `<img src="${c.logo}" style="width:46px;height:46px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px">` : ""}<div><b>🥋 ${esc(c.name || c.id)}</b> <span class="pill">${esc(c.plan || "Basic")}</span> ${badge}<br><span class="mu" style="font-size:13px">User: <code>${esc(c.adminUser || c.id)}</code> · Pelatih: ${esc(c.headCoach || "-")} · <b>${cnt} murid aktif</b></span></div></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" style="padding:7px 12px;font-size:13px" data-a="enterClub" data-id="${esc(c.id)}">🚪 ${T("Masuk ke Dojang", "Open Dojang")}</button><button class="btn ghost" style="padding:7px 11px;font-size:13px" data-a="extendClub" data-id="${esc(c.id)}" data-days="30">+1 Bln</button><button class="btn ghost" style="padding:7px 11px;font-size:13px" data-a="extendClub" data-id="${esc(c.id)}" data-days="365">+1 Thn</button>${c.ownerWa ? `<a class="btn ghost" style="padding:7px 11px;font-size:13px" target="_blank" rel="noopener" href="https://wa.me/${wan(c.ownerWa)}?text=${encodeURIComponent(waTagih)}">📲 Tagih WA</a>` : ""}<button class="btn ghost" style="padding:7px 11px;font-size:13px" data-a="editClub" data-id="${esc(c.id)}">${T("Ubah", "Edit")}</button><button class="btn ghost dn" style="padding:7px 11px;font-size:13px" data-a="delClub" data-id="${esc(c.id)}">${cfDelClub === c.id ? T("Yakin hapus?", "Confirm?") : T("Hapus", "Delete")}</button></div></div>`;
+          return `<div class="row" style="flex-wrap:wrap;gap:12px"><div style="display:flex;align-items:center;gap:12px;flex:1 1 280px">${c.logo ? `<img src="${esc(safeImg(c.logo))}" style="width:46px;height:46px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px">` : ""}<div><b>🥋 ${esc(c.name || c.id)}</b> <span class="pill">${esc(c.plan || "Basic")}</span> ${badge}<br><span class="mu" style="font-size:13px">User: <code>${esc(c.adminUser || c.id)}</code> · Pelatih: ${esc(c.headCoach || "-")} · <b>${cnt} murid aktif</b></span></div></div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" style="padding:7px 12px;font-size:13px" data-a="enterClub" data-id="${esc(c.id)}">🚪 ${T("Masuk ke Dojang", "Open Dojang")}</button><button class="btn ghost" style="padding:7px 11px;font-size:13px" data-a="extendClub" data-id="${esc(c.id)}" data-days="30">+1 Bln</button><button class="btn ghost" style="padding:7px 11px;font-size:13px" data-a="extendClub" data-id="${esc(c.id)}" data-days="365">+1 Thn</button>${c.ownerWa ? `<a class="btn ghost" style="padding:7px 11px;font-size:13px" target="_blank" rel="noopener" href="https://wa.me/${wan(c.ownerWa)}?text=${encodeURIComponent(waTagih)}">📲 Tagih WA</a>` : ""}<button class="btn ghost" style="padding:7px 11px;font-size:13px" data-a="editClub" data-id="${esc(c.id)}">${T("Ubah", "Edit")}</button><button class="btn ghost dn" style="padding:7px 11px;font-size:13px" data-a="delClub" data-id="${esc(c.id)}">${cfDelClub === c.id ? T("Yakin hapus?", "Confirm?") : T("Hapus", "Delete")}</button></div></div>`;
         })
         .join("")
     : `<p class="mu">${T("Belum ada dojang klien terdaftar. Klik tombol + Tambah Dojang Klien di atas untuk membuat akun dojang pertama.", "No client dojangs registered yet. Click + Add Client Dojang above to create your first dojang account.")}</p>`;
@@ -1470,7 +1471,7 @@ V.pay = function () {
     <label style="margin-top:10px">${T("Diskon durasi (%)", "Duration discount (%)")}</label><div class="row" style="gap:8px;flex-wrap:wrap"><span>3 ${T("bln", "mo")}</span><input id="bl_d3" type="number" min="0" max="90" value="${D.discounts["3"] || 0}" style="width:80px"><span>6 ${T("bln", "mo")}</span><input id="bl_d6" type="number" min="0" max="90" value="${D.discounts["6"] || 0}" style="width:80px"><span>12 ${T("bln", "mo")}</span><input id="bl_d12" type="number" min="0" max="90" value="${D.discounts["12"] || 0}" style="width:80px"></div></div>
   <div class="sec"><h2>🏦 ${T("Rekening & QRIS untuk pembayaran", "Account & QRIS for payments")}</h2><p class="mu" style="margin:0 0 8px;font-size:13.5px">${T("Wajib diisi agar klien bisa membayar. Tiap tagihan diberi 3 angka unik (mis. Rp 450.123) supaya mudah dicocokkan di mutasi rekening, lalu Anda menekan Konfirmasi.", "Required for clients to pay. Each invoice gets 3 unique digits (e.g. Rp 450,123) to ease matching in your statement; then you press Confirm.")}</p>
     <div class="f"><div><label>${T("Bank", "Bank")}</label><input id="bl_bank" type="text" placeholder="BCA" value="${esc(D.bank.bank)}"></div><div><label>${T("No. rekening", "Account no.")}</label><input id="bl_no" type="text" inputmode="numeric" value="${esc(D.bank.number)}"></div><div><label>${T("Atas nama", "Account holder")}</label><input id="bl_an" type="text" value="${esc(D.bank.holder)}"></div><div><label>${T("WhatsApp penerima bukti (628…)", "WhatsApp for proofs (628…)")}</label><input id="bl_wa" type="text" inputmode="numeric" placeholder="62812…" value="${esc(D.contactWa)}"></div></div>
-    <div style="margin-top:10px"><label>${T("Gambar QRIS (opsional)", "QRIS image (optional)")}</label><input type="file" id="bl_qris" accept="image/png,image/jpeg,image/webp">${D.qrisImage ? `<div style="margin-top:8px"><img src="${D.qrisImage}" alt="QRIS" style="max-width:160px;border:1px solid var(--ln);border-radius:8px;background:#fff"> <button class="btn ghost dn" data-bill="delqris">${T("Hapus", "Remove")}</button></div>` : ""}</div></div>
+    <div style="margin-top:10px"><label>${T("Gambar QRIS (opsional)", "QRIS image (optional)")}</label><input type="file" id="bl_qris" accept="image/png,image/jpeg,image/webp">${D.qrisImage ? `<div style="margin-top:8px"><img src="${esc(safeImg(D.qrisImage))}" alt="QRIS" style="max-width:160px;border:1px solid var(--ln);border-radius:8px;background:#fff"> <button class="btn ghost dn" data-bill="delqris">${T("Hapus", "Remove")}</button></div>` : ""}</div></div>
   <div class="sec"><button class="btn" data-bill="save" ${billSt.busy ? "disabled" : ""}>💾 ${T("Simpan pengaturan pembayaran", "Save payment settings")}</button></div>
   <div class="sec"><h2>🧾 ${T("Tagihan", "Invoices")} ${pending ? `<span class="pill warn">${pending} ${T("perlu dicek", "to review")}</span>` : ""}</h2>${inv}</div>
   <div class="sec"><h2>✍️ ${T("Catat pembayaran di luar sistem", "Record an offline payment")}</h2><div class="f"><div><label>${T("Dojang", "Dojang")}</label><select id="bl_rc"><option value="">—</option>${__saClubs.map((c) => `<option value="${esc(c.id)}" ${billSt.rec.club === c.id ? "selected" : ""}>${esc(c.name || c.id)}</option>`).join("")}</select></div><div><label>${T("Perpanjang (bulan)", "Extend (months)")}</label><input id="bl_rm" type="number" min="1" max="36" value="${billSt.rec.months}"></div><div><label>${T("Nominal diterima (Rp)", "Amount received (Rp)")}</label><input id="bl_ra" type="number" min="0" step="1000" value="${esc(billSt.rec.amount)}"></div><div><label>${T("Catatan", "Note")}</label><input id="bl_rn" type="text" placeholder="tunai" value="${esc(billSt.rec.note)}"></div></div><div style="margin-top:10px"><button class="btn" data-bill="record">${T("Catat & perpanjang", "Record & extend")}</button></div></div>`;
@@ -2700,7 +2701,7 @@ V.dash = () => {
     _cta = uAll.length
       ? `<button type="button" class="hero-cta" data-v="abs" data-ui="absToday" data-val="${_ncToday && nc.unit && curUnit !== nc.unit && getUnits().length > 1 ? esc(nc.unit) : ""}">✅ ${_ncToday ? T("Absen kelas ini", "Take attendance for this class") : T("Absen hari ini", "Today's attendance")}</button>`
       : "";
-  const hero = `<div class="hero"><div class="hl"><img class="hero-logo" src="${lu}" style="${lu ? "" : "display:none"}" alt="${CNE()}"><div><span>${T("Ringkasan dojang", "Dojang summary")} · ${esc(unitLabel())}</span><h1>${T("Selamat datang, " + esc(WHO || HEAD()), "Welcome, " + esc(WHO || HEAD()))}</h1><p>${CNE()} · ${curUnit === "all" ? getUnits().map(esc).join(" & ") : esc(curUnit)}</p></div></div><div class="hr"><span>${T("Kelas berikutnya", "Next class")}</span><b>${nc ? clsWhen(nc) + "<br>" + esc(nc.j) : T("Belum ada<br>jadwal", "No schedule<br>yet")}</b><small>${nc ? esc(nc.l) + (nc.unit ? " (" + esc(nc.unit) + ")" : "") : T("Isi di menu Jadwal & Unit", "Add in Schedule & Units menu")}</small>${_cta}</div></div>`;
+  const hero = `<div class="hero"><div class="hl"><img class="hero-logo" src="${esc(lu)}" style="${lu ? "" : "display:none"}" alt="${CNE()}"><div><span>${T("Ringkasan dojang", "Dojang summary")} · ${esc(unitLabel())}</span><h1>${T("Selamat datang, " + esc(WHO || HEAD()), "Welcome, " + esc(WHO || HEAD()))}</h1><p>${CNE()} · ${curUnit === "all" ? getUnits().map(esc).join(" & ") : esc(curUnit)}</p></div></div><div class="hr"><span>${T("Kelas berikutnya", "Next class")}</span><b>${nc ? clsWhen(nc) + "<br>" + esc(nc.j) : T("Belum ada<br>jadwal", "No schedule<br>yet")}</b><small>${nc ? esc(nc.l) + (nc.unit ? " (" + esc(nc.unit) + ")" : "") : T("Isi di menu Jadwal & Unit", "Add in Schedule & Units menu")}</small>${_cta}</div></div>`;
   const _um = umBanner(umActive(Um, curUnit), ROLE === "owner") + (ROLE === "owner" ? cutiDoneNote() : "");
   if (!uAll.length) return need() + hero + _um + emp();
   return (
@@ -2989,7 +2990,7 @@ const umLiburBox = (e, today) => {
   if (!e.libur) return "";
   const ms = monthsIn(e.liburDari || today, e.liburSampai || e.liburDari || today),
     sel = umBebasSel({ ...e, liburDari: e.liburDari || today, liburSampai: e.liburSampai || e.liburDari || today });
-  return `<div class="note" style="margin-top:12px"><b>${T("Selama libur, otomatis:", "During the break, automatically:")}</b><br>✓ ${T("Tanggal libur tidak dihitung sebagai sesi, jadi persentase kehadiran murid tidak turun", "Break days are not counted as sessions, so attendance does not drop")}<br>✓ ${T("Kelas berikutnya di Dashboard & Portal melompati hari libur", "Next class on the Dashboard & Portal skips break days")}<br>✓ ${T("Pengumuman hilang sendiri setelah hari terakhir libur", "The announcement disappears after the last day off")}<br>✓ ${T("Murid tidak perlu dicutikan", "No need to put students on leave")}${ms.length ? `<div style="margin-top:10px"><b>${T("Bebas iuran bulan:", "No tuition for:")}</b> <span class="mu" style="font-size:12.5px">(${T("centang bila iuran bulan itu tidak ditagih", "tick if that month is not billed")})</span><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${ms.map((x) => `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-umbebas="${x.m}" ${sel.includes(x.m) ? "checked" : ""}> ${esc(fmtBulan(x.m))}${x.full ? "" : ` <span class="mu" style="font-size:12px">(${T("sebagian", "partial")})</span>`}</label>`).join("")}</div></div>` : ""}</div>`;
+  return `<div class="note" style="margin-top:12px"><b>${T("Selama libur, otomatis:", "During the break, automatically:")}</b><br>✓ ${T("Tanggal libur tidak dihitung sebagai sesi, jadi persentase kehadiran murid tidak turun", "Break days are not counted as sessions, so attendance does not drop")}<br>✓ ${T("Kelas berikutnya di Dashboard & Portal melompati hari libur", "Next class on the Dashboard & Portal skips break days")}<br>✓ ${T("Pengumuman hilang sendiri setelah hari terakhir libur", "The announcement disappears after the last day off")}<br>✓ ${T("Murid tidak perlu dicutikan", "No need to put students on leave")}${ms.length ? `<div style="margin-top:10px">${iuranMode() === "prorata" ? `<b>${T("Potong iuran bulan:", "Reduce tuition for:")}</b> <span class="mu" style="font-size:12.5px">(${T("centang bila hari libur di bulan itu tidak ditagih; iuran dipotong pro-rata per hari", "tick if break days in that month are not billed; tuition is pro-rated per day")})</span>` : `<b>${T("Bebas iuran bulan:", "No tuition for:")}</b> <span class="mu" style="font-size:12.5px">(${T("centang bila iuran bulan itu tidak ditagih", "tick if that month is not billed")})</span>`}<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${ms.map((x) => `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-umbebas="${x.m}" ${sel.includes(x.m) ? "checked" : ""}> ${esc(fmtBulan(x.m))}${x.full ? "" : ` <span class="mu" style="font-size:12px">(${T("sebagian", "partial")})</span>`}</label>`).join("")}</div></div>` : ""}</div>`;
 };
 V.umum = () => {
   const units = getUnits(),
@@ -2999,7 +3000,7 @@ V.umum = () => {
   const st = (u) => (String(u.sampai || "") < today ? "end" : String(u.mulai || "") > today ? "soon" : "on");
   const row = (u) => {
     const s0 = st(u);
-    return `<div class="row" style="flex-wrap:wrap;align-items:flex-start;gap:10px"><span style="flex:1 1 260px;min-width:0"><b>${esc(u.judul || "")}</b> <span class="pill">${esc(u.unit || T("Semua unit", "All units"))}</span> ${s0 === "on" ? `<span class="pill ok">${T("Sedang tampil", "Showing")}</span>` : s0 === "soon" ? `<span class="pill">${T("Terjadwal", "Scheduled")}</span>` : `<span class="pill leave">${T("Selesai", "Ended")}</span>`}<br>${u.libur && isYmd(u.liburDari) ? `<span class="pill leave">🏖️ ${T("Libur", "Break")} ${esc(fmtRange(u.liburDari, u.liburSampai))}</span>${Array.isArray(u.bebasIuran) && u.bebasIuran.length ? ` <span class="pill">${T("Bebas iuran", "No fee")}: ${u.bebasIuran.map((m) => esc(fmtBulan(m))).join(", ")}</span>` : ""}<br>` : ""}<span class="mu" style="font-size:13px">${T("Tampil", "Shown")} ${esc(fmtTgl(u.mulai))} – ${esc(fmtTgl(u.sampai))}</span>${u.isi ? `<div style="white-space:pre-line;margin-top:4px;overflow-wrap:anywhere">${esc(u.isi)}</div>` : ""}</span><span style="display:flex;gap:8px;flex-wrap:wrap">${s0 === "on" ? `<button class="btn ghost" data-a="umEnd" data-id="${esc(u.id)}">${T("Akhiri sekarang", "End now")}</button>` : ""}<button class="btn ghost" data-a="umCopy" data-id="${esc(u.id)}">${T("Salin untuk WA", "Copy for WA")}</button><button class="btn ghost" data-a="umEdit" data-id="${esc(u.id)}">${T("Ubah", "Edit")}</button><button class="btn ghost" style="color:var(--rd)" data-a="umDel" data-id="${esc(u.id)}">${cfUm === u.id ? T("Yakin hapus?", "Confirm delete?") : T("Hapus", "Delete")}</button></span></div>`;
+    return `<div class="row" style="flex-wrap:wrap;align-items:flex-start;gap:10px"><span style="flex:1 1 260px;min-width:0"><b>${esc(u.judul || "")}</b> <span class="pill">${esc(u.unit || T("Semua unit", "All units"))}</span> ${s0 === "on" ? `<span class="pill ok">${T("Sedang tampil", "Showing")}</span>` : s0 === "soon" ? `<span class="pill">${T("Terjadwal", "Scheduled")}</span>` : `<span class="pill leave">${T("Selesai", "Ended")}</span>`}<br>${u.libur && isYmd(u.liburDari) ? `<span class="pill leave">🏖️ ${T("Libur", "Break")} ${esc(fmtRange(u.liburDari, u.liburSampai))}</span>${Array.isArray(u.bebasIuran) && u.bebasIuran.length ? ` <span class="pill">${iuranMode() === "prorata" ? T("Iuran dipotong", "Fee reduced") : T("Bebas iuran", "No fee")}: ${u.bebasIuran.map((m) => esc(fmtBulan(m))).join(", ")}</span>` : ""}<br>` : ""}<span class="mu" style="font-size:13px">${T("Tampil", "Shown")} ${esc(fmtTgl(u.mulai))} – ${esc(fmtTgl(u.sampai))}</span>${u.isi ? `<div style="white-space:pre-line;margin-top:4px;overflow-wrap:anywhere">${esc(u.isi)}</div>` : ""}</span><span style="display:flex;gap:8px;flex-wrap:wrap">${s0 === "on" ? `<button class="btn ghost" data-a="umEnd" data-id="${esc(u.id)}">${T("Akhiri sekarang", "End now")}</button>` : ""}<button class="btn ghost" data-a="umCopy" data-id="${esc(u.id)}">${T("Salin untuk WA", "Copy for WA")}</button><button class="btn ghost" data-a="umEdit" data-id="${esc(u.id)}">${T("Ubah", "Edit")}</button><button class="btn ghost" style="color:var(--rd)" data-a="umDel" data-id="${esc(u.id)}">${cfUm === u.id ? T("Yakin hapus?", "Confirm delete?") : T("Hapus", "Delete")}</button></span></div>`;
   };
   return (
     need() +
@@ -3015,8 +3016,48 @@ V.umum = () => {
     })()
   );
 };
-// Bulan m tidak ditagih untuk murid s: "libur" (pengumuman libur bebas iuran) atau "cuti" (sebagian besar bulan cuti); "" = ditagih
-const noFee = (s, m) => (bebasIuran(Um, s.unit, m) ? "libur" : cutiMonth(s, m) ? "cuti" : "");
+// ==IURAN-START== (diuji oleh tests/prorata.test.js)
+// Aturan iuran saat cuti / libur (settings/iuran): "separuh" (bawaan) atau "prorata". Lihat iuranBulan di app-core.js.
+const iuranMode = () => {
+  const d = (__cache.settings || []).find((x) => x.id === "iuran");
+  return d && d.mode === "prorata" ? "prorata" : "separuh";
+};
+// Rincian iuran murid s di bulan m: {amt, full, off, days, why}
+const iurOf = (s, m) => iuranBulan(Um, s, m, studentFee(s), iuranMode());
+// Yang ditagih bulan m (sudah dipotong cuti/libur)
+const dueOf = (s, m) => iurOf(s, m).amt;
+// Uang yang masuk dari murid yang ditandai lunas: tagihan bulan itu (tarif penuh bila ditandai lunas walau bebas iuran)
+const paidAmt = (s, m) => {
+  const r = iurOf(s, m);
+  return r.amt || r.full;
+};
+// Bulan m tidak ditagih untuk murid s: "libur" (pengumuman libur bebas iuran) atau "cuti" (cuti sebagian besar / seluruh bulan); "" = ditagih
+const noFee = (s, m) => {
+  const w = iurOf(s, m).why;
+  return w === "libur" || w === "cuti" ? w : "";
+};
+// Kotak pengaturan aturan iuran di menu Iuran (khusus admin klub)
+const iurRuleBox = () => {
+  if (ROLE !== "owner") return "";
+  const m = iuranMode(),
+    opt = (v, t, d) =>
+      `<label class="tg" style="align-items:flex-start;margin:0 0 10px"><input type="radio" name="iurRule" data-iurrule="${v}" ${m === v ? "checked" : ""} style="margin-top:3px"> <span><b>${t}</b><br><span class="mu" style="font-size:13px">${d}</span></span></label>`;
+  return `<details class="tipbox"><summary>⚙️ ${T("Aturan iuran saat cuti / libur", "Tuition rule for leave / breaks")}: ${m === "prorata" ? T("Pro-rata", "Pro-rata") : T("Separuh bulan", "Half-month")}</summary><div class="sec" style="margin:6px 0 14px">${opt(
+    "separuh",
+    T("Separuh bulan", "Half-month"),
+    T("Bulan bebas iuran bila murid cuti minimal separuh bulan, atau bulan itu dicentang \"bebas iuran\" di pengumuman libur. Selain itu tarif penuh.", "A month is free if the student is on leave for at least half of it, or the month is ticked \"no fee\" in a break announcement. Otherwise full rate."),
+  )}${opt(
+    "prorata",
+    T("Pro-rata (per hari)", "Pro-rata (per day)"),
+    T("Iuran dipotong sesuai jumlah hari cuti, ditambah hari libur di bulan yang dicentang di pengumuman libur. Dibulatkan ke Rp 1.000. Contoh: tarif Rp 300.000, cuti 10 hari di bulan 30 hari → ditagih Rp 200.000.", "Tuition is reduced by the number of days on leave, plus break days in months ticked in a break announcement. Rounded to Rp 1,000. Example: Rp 300,000 rate, 10 days of leave in a 30-day month → billed Rp 200,000."),
+  )}<p class="mu" style="margin:0;font-size:12.5px">${T("Berlaku untuk daftar iuran, tunggakan, rekap, Portal Orang Tua, dan Tanya Dojang.", "Applies to the tuition list, arrears, recap, Parent Portal and Ask Dojang.")}</p></div></details>`;
+};
+// Label potongan pro-rata, mis. "pro-rata 21/31 hari" ("" bila tidak dipotong sebagian)
+const proLbl = (s, m) => {
+  const r = iurOf(s, m);
+  return r.why === "prorata" ? T("pro-rata " + (r.days - r.off) + "/" + r.days + " hari", "pro-rated " + (r.days - r.off) + "/" + r.days + " days") : "";
+};
+// ==IURAN-END==
 // ==ATTCALC-START== (diuji oleh tests/libur.test.js)
 // Kehadiran total tiap murid (%): hadir dibagi sesi unitnya sendiri. Sesi = tanggal yang ada murid dari unit itu hadir
 // (unit utama + unit tambahan), tidak termasuk hari libur unit itu, sebelum murid terdaftar, atau selama murid cuti.
@@ -3113,10 +3154,10 @@ function rkpCalc(m, L) {
     baru,
     sesi: ses.length,
     att,
-    masuk: paid.reduce((a, s) => a + studentFee(s), 0),
+    masuk: paid.reduce((a, s) => a + paidAmt(s, m), 0),
     lunas: paid.length,
     belum: unpaid.length,
-    belumRp: unpaid.reduce((a, s) => a + studentFee(s), 0),
+    belumRp: unpaid.reduce((a, s) => a + dueOf(s, m), 0),
     bebas: bebas.length,
     naik,
     nilai,
@@ -3408,8 +3449,9 @@ V.iur = () => {
     isBebas = (s) => !ids[s.id] && !!noFee(s, ym),
     bebasAct = act.filter(isBebas),
     unpaidAct = act.filter((s) => !ids[s.id] && !isBebas(s)),
-    totPaid = paidAct.reduce((sum, s) => sum + studentFee(s), 0),
-    totUnpaid = unpaidAct.reduce((sum, s) => sum + studentFee(s), 0),
+    totPaid = paidAct.reduce((sum, s) => sum + paidAmt(s, ym), 0),
+    totUnpaid = unpaidAct.reduce((sum, s) => sum + dueOf(s, ym), 0),
+    proN = unpaidAct.filter((s) => proLbl(s, ym)).length,
     subTitle =
       curUnit === "all"
         ? T("Tarif sesuai unit & tarif khusus murid", "Rates based on unit & custom student rates")
@@ -3426,14 +3468,17 @@ V.iur = () => {
   };
   const libN = bebasAct.filter((s) => noFee(s, ym) === "libur").length,
     cutiMN = bebasAct.length - libN;
+  const proNote = proN
+    ? `<div class="note" role="note">✂️ ${T(proN + " murid ditagih pro-rata bulan ini (dipotong sesuai hari cuti / libur).", proN + " students are billed pro-rata this month (reduced by days on leave / break).")}</div>`
+    : "";
   const bebasNote = bebasAct.length
-    ? `<div class="note" role="note">${libN ? "🏖️ " + T("Bulan " + fmtBulan(ym) + " libur latihan: " + libN + " murid tidak ditagih (diatur di menu Pengumuman).", fmtBulan(ym) + " is a training break: " + libN + " students are not billed (set in Announcements).") : ""}${libN && cutiMN ? "<br>" : ""}${cutiMN ? "💤 " + T(cutiMN + " murid sebagian besar bulan ini cuti, jadi tidak ditagih.", cutiMN + " students were on leave for most of this month, so they are not billed.") : ""}</div>`
+    ? `<div class="note" role="note">${libN ? "🏖️ " + T("Bulan " + fmtBulan(ym) + " libur latihan: " + libN + " murid tidak ditagih (diatur di menu Pengumuman).", fmtBulan(ym) + " is a training break: " + libN + " students are not billed (set in Announcements).") : ""}${libN && cutiMN ? "<br>" : ""}${cutiMN ? "💤 " + T(cutiMN + (iuranMode() === "prorata" ? " murid cuti sepanjang bulan ini, jadi tidak ditagih." : " murid sebagian besar bulan ini cuti, jadi tidak ditagih."), cutiMN + (iuranMode() === "prorata" ? " students were on leave all month, so they are not billed." : " students were on leave for most of this month, so they are not billed.")) : ""}</div>`
     : "";
   return (
     need() +
     `<div class="top"><div><h1>${T("Iuran bulanan", "Monthly Tuition")}</h1><span class="mu">${esc(subTitle)}</span></div><div><label>${T("Bulan", "Month")}</label><input id="ym" type="month" value="${ym}"></div></div>` +
     (uAll.length
-      ? `<div class="kpis"><div class="kpi"><strong>${rp(totPaid)}</strong>${T("Terkumpul", "Collected")} (${paidAct.length} ${T("lunas", "paid")})</div><div class="kpi"><strong>${rp(totUnpaid)}</strong>${T("Belum masuk", "Outstanding")} (${unpaidAct.length} ${T("belum lunas", "unpaid")})</div></div>${bebasNote}<div class="sec"><h2>${T("Daftar iuran murid aktif", "Active students tuition list")} (${ym})</h2>${segTabs(
+      ? `<div class="kpis"><div class="kpi"><strong>${rp(totPaid)}</strong>${T("Terkumpul", "Collected")} (${paidAct.length} ${T("lunas", "paid")})</div><div class="kpi"><strong>${rp(totUnpaid)}</strong>${T("Belum masuk", "Outstanding")} (${unpaidAct.length} ${T("belum lunas", "unpaid")})</div></div>${bebasNote}${proNote}${iurRuleBox()}<div class="sec"><h2>${T("Daftar iuran murid aktif", "Active students tuition list")} (${ym})</h2>${segTabs(
           "iurF",
           iurF,
           [
@@ -3446,7 +3491,8 @@ V.iur = () => {
           .map((s) => {
             const isPaid = !!ids[s.id],
               bebas = isBebas(s);
-            const f = studentFee(s);
+            const f = isPaid ? paidAmt(s, ym) : dueOf(s, ym),
+              pl = proLbl(s, ym);
             const grp = famGroup(s);
             const unpaidSibs = grp.filter((x) => !ids[x.id] && !isBebas(x));
             const fk = familyKey(s);
@@ -3461,8 +3507,8 @@ V.iur = () => {
                 : "Halo Orang Tua/Wali " + s._n + ", ";
             let pesanWa = "";
             if (unpaidSibs.length > 1) {
-              const totFam = unpaidSibs.reduce((sum, x) => sum + studentFee(x), 0);
-              const rincian = unpaidSibs.map((x) => "• " + x._n + " (" + x.unit + "): " + rp(studentFee(x))).join(NL);
+              const totFam = unpaidSibs.reduce((sum, x) => sum + dueOf(x, ym), 0);
+              const rincian = unpaidSibs.map((x) => "• " + x._n + " (" + x.unit + "): " + rp(dueOf(x, ym)) + (proLbl(x, ym) ? " (" + proLbl(x, ym) + ")" : "")).join(NL);
               pesanWa = isEN()
                 ? sapa +
                   "hope you are doing well. A gentle reminder for " +
@@ -3499,6 +3545,7 @@ V.iur = () => {
                   s._n +
                   " amounting to " +
                   rp(f) +
+                  (pl ? " (" + pl + ")" : "") +
                   ". Thank you very much! 🙏"
                 : sapa +
                   "semoga sehat selalu ya Pak/Bu. Mengingatkan sedikit untuk iuran latihan " +
@@ -3509,6 +3556,7 @@ V.iur = () => {
                   s._n +
                   " sebesar " +
                   rp(f) +
+                  (pl ? " (" + pl + ")" : "") +
                   ". Terima kasih banyak sebelumnya, salam sehat! 🙏";
             }
             const waTarget = unpaidSibs.map((x) => wan(x.wa)).find(Boolean) || wan(s.wa);
@@ -3520,7 +3568,7 @@ V.iur = () => {
                 remBtn = `<span class="pill" style="margin-right:6px">${T("Digabung ke 1 WA", "Merged into 1 WA")}</span>`;
               }
             }
-            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span> ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
+            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span> ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
           })
           .join(
             "",
@@ -3742,12 +3790,12 @@ function iurHistoryData() {
         }
         return "na";
       });
-      return { s, cells, owe, amt: owe * studentFee(s) };
+      return { s, cells, owe, amt: months.reduce((t, mm, i) => t + (cells[i] === "due" ? dueOf(s, mm) : 0), 0) };
     })
     .sort((a, b) => b.owe - a.owe || String(a.s.n).localeCompare(String(b.s.n)));
   const colTot = months.map((mm, i) => {
     const ps = rows.filter((r) => r.cells[i] === "paid");
-    return { n: ps.length, amt: ps.reduce((t, r) => t + studentFee(r.s), 0) };
+    return { n: ps.length, amt: ps.reduce((t, r) => t + paidAmt(r.s, mm), 0) };
   });
   return {
     months,
@@ -4579,6 +4627,7 @@ document.addEventListener("click", async (e) => {
     const uPin = (document.getElementById("sc_pin")?.value || "").trim();
     if (!nm || !cid || (!uPin && !(edClub && edClub.isEdit)))
       return toast(T("Nama dojang, Slug ID, dan PIN wajib diisi", "Dojang name, Slug ID, and PIN are required"));
+    if (uPin && uPin.length < 6) return toast(T("PIN admin minimal 6 karakter (disarankan 8+, campuran huruf dan angka)", "Admin PIN must be at least 6 characters (8+ with letters and numbers recommended)"));
     const payload = {
       name: nm,
       adminUser: uName,
@@ -11205,7 +11254,7 @@ function logoSectionHtml() {
     : real
       ? `<span class="pill ok">✓ ${T("Logo aktif", "Logo active")}</span>`
       : `<span class="pill">${T("Memakai logo bawaan", "Using default logo")}</span>`;
-  return `<div class="sec logo-sec"><h2>🖼️ ${T("Logo Dojang", "Dojang Logo")} ${status}</h2><p class="mu" style="margin:0">${T("Upload logo sekali, otomatis tampil di Dashboard, menu samping, layar PIN, Portal Orang Tua, Portal Pelatih, halaman Profil Pelatih, dan ikon tab browser. Tidak perlu GitHub.", "Upload the logo once and it appears on the Dashboard, sidebar, PIN screen, Parent Portal, Coach Portal, Coach Profile page, and browser tab icon. No GitHub needed.")}</p><div class="logo-prev-row"><div class="logo-prev-box" style="background:#0E1430;color:#fff"><img src="${shown}" style="width:56px;height:56px;border-radius:50%;background:#fff;padding:4px;object-fit:contain" alt=""><div><b>Dojang HQ</b><br><span style="font-size:12px;color:#9AA4D0">${T("Menu samping", "Sidebar")}</span></div></div><div class="logo-prev-box" style="background:linear-gradient(105deg,#13247C 0 63%,#C8102E 63% 100%);color:#fff;border:0"><img src="${shown}" style="width:64px;height:64px;border-radius:50%;background:#fff;padding:5px;object-fit:contain;box-shadow:0 6px 18px rgba(0,0,0,.3)" alt=""><div><b>${T("Dashboard & Portal", "Dashboard & Portals")}</b><br><span style="font-size:12px;opacity:.85">Hero</span></div></div><div class="logo-prev-box" style="background:#fff;color:#14182B"><img src="${shown}" style="width:46px;height:46px;border-radius:50%;object-fit:contain;border:1px solid #DCDFE8;padding:3px" alt=""><div><b>${T("Layar PIN", "PIN screen")}</b><br><span style="font-size:12px;color:#5B6177">${T("Ikon tab", "Tab icon")}</span></div></div></div><input id="logoFileData" type="file" accept="image/png,image/jpeg,image/webp"><p class="mu logo-hint">${T("Disarankan PNG berlatar transparan atau logo bulat. Otomatis diperkecil agar ringan.", "PNG with transparent background or a round logo works best. It is resized automatically.")}</p><p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="saveLogo">💾 ${T("Simpan Logo", "Save Logo")}</button>${real ? `<button class="btn ghost dn" data-a="delLogo">${T("Hapus Logo", "Remove Logo")}</button>` : ""}</p></div>`;
+  return `<div class="sec logo-sec"><h2>🖼️ ${T("Logo Dojang", "Dojang Logo")} ${status}</h2><p class="mu" style="margin:0">${T("Upload logo sekali, otomatis tampil di Dashboard, menu samping, layar PIN, Portal Orang Tua, Portal Pelatih, halaman Profil Pelatih, dan ikon tab browser. Tidak perlu GitHub.", "Upload the logo once and it appears on the Dashboard, sidebar, PIN screen, Parent Portal, Coach Portal, Coach Profile page, and browser tab icon. No GitHub needed.")}</p><div class="logo-prev-row"><div class="logo-prev-box" style="background:#0E1430;color:#fff"><img src="${esc(shown)}" style="width:56px;height:56px;border-radius:50%;background:#fff;padding:4px;object-fit:contain" alt=""><div><b>Dojang HQ</b><br><span style="font-size:12px;color:#9AA4D0">${T("Menu samping", "Sidebar")}</span></div></div><div class="logo-prev-box" style="background:linear-gradient(105deg,#13247C 0 63%,#C8102E 63% 100%);color:#fff;border:0"><img src="${esc(shown)}" style="width:64px;height:64px;border-radius:50%;background:#fff;padding:5px;object-fit:contain;box-shadow:0 6px 18px rgba(0,0,0,.3)" alt=""><div><b>${T("Dashboard & Portal", "Dashboard & Portals")}</b><br><span style="font-size:12px;opacity:.85">Hero</span></div></div><div class="logo-prev-box" style="background:#fff;color:#14182B"><img src="${esc(shown)}" style="width:46px;height:46px;border-radius:50%;object-fit:contain;border:1px solid #DCDFE8;padding:3px" alt=""><div><b>${T("Layar PIN", "PIN screen")}</b><br><span style="font-size:12px;color:#5B6177">${T("Ikon tab", "Tab icon")}</span></div></div></div><input id="logoFileData" type="file" accept="image/png,image/jpeg,image/webp"><p class="mu logo-hint">${T("Disarankan PNG berlatar transparan atau logo bulat. Otomatis diperkecil agar ringan.", "PNG with transparent background or a round logo works best. It is resized automatically.")}</p><p style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="saveLogo">💾 ${T("Simpan Logo", "Save Logo")}</button>${real ? `<button class="btn ghost dn" data-a="delLogo">${T("Hapus Logo", "Remove Logo")}</button>` : ""}</p></div>`;
 }
 V.dat = () => {
   const logoSec = logoSectionHtml();
@@ -11266,6 +11315,18 @@ document.addEventListener(
   },
   true,
 );
+document.addEventListener("change", async (e) => {
+  const r = e.target.closest && e.target.closest("[data-iurrule]");
+  if (!r || !db || ROLE !== "owner") return;
+  const mode = r.dataset.iurrule === "prorata" ? "prorata" : "separuh";
+  try {
+    await db.collection("settings").doc("iuran").set({ mode, updatedAt: new Date().toISOString() });
+    toast(mode === "prorata" ? T("✓ Iuran sekarang pro-rata per hari", "✓ Tuition is now pro-rated per day") : T("✓ Iuran kembali ke aturan separuh bulan", "✓ Tuition back to the half-month rule"));
+  } catch (x) {
+    toast(T("Gagal menyimpan aturan iuran", "Failed to save the tuition rule"));
+  }
+  draw();
+});
 document.addEventListener("change", async (e) => {
   if (e.target.id != "impf") return;
   const f = e.target.files[0];

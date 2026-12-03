@@ -36,10 +36,14 @@ export async function onRequestPost({ env, request }) {
     return J({ error: "Token GitHub atau daftar file tidak lengkap" }, 400);
   }
 
-  const token = body.token.trim();
+  // Path file: hanya path relatif biasa di repo (tanpa "..", tanpa awalan "/"), supaya tidak bisa memanggil endpoint GitHub lain
+  const okPath = p => typeof p === "string" && p.length <= 200 && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(p) && !p.split("/").some(x => x === ".." || x === "." || x === ".git");
+  if (body.files.length > 60 || !body.files.every(f => f && okPath(f.path) && typeof f.content === "string" && f.content.length < 3000000))
+    return J({ error: "Daftar file tidak valid (path relatif biasa, maks 60 file)." }, 400);
+  const token = String(body.token).trim();
   // Selalu lewat Pull Request: kode yang ditempel bisa berasal dari salinan lama dan menghapus perubahan terbaru di main.
   const mode = "pr";
-  const title = (body.title || "Update fitur Dojang HQ SaaS").trim();
+  const title = String(body.title || "Update fitur Dojang HQ SaaS").trim().slice(0, 120);
 
   try {
     let targetBranch = "main";

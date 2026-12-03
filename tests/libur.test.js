@@ -104,7 +104,7 @@ test("portal: libur tidak menurunkan kehadiran, bulan libur tidak ditagih, jadwa
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.attendance, [{ id: "2026-11-02", hadir: true }], "hanya sesi unit A, tanpa libur");
   const nov = r.body.payments.find((p) => p.month === "2026-11");
-  assert.deepEqual(nov, { id: "2026-11", month: "2026-11", lunas: false, libur: true });
+  assert.deepEqual(nov, { id: "2026-11", month: "2026-11", lunas: false, amt: 0, libur: true });
   assert.equal(r.body.payments.find((p) => p.month === "2026-10").lunas, true);
   assert.deepEqual(r.body.libur.map((x) => x.liburDari), [plus(5)], "libur yang belum selesai untuk jadwal");
   const ann = r.body.announcements.find((x) => x.judul === "Libur Natal");

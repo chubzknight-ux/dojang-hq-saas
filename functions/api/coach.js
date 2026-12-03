@@ -69,7 +69,7 @@ export async function onRequestGet({ env, request }) {
       if (!scope || scope.units.has(uk(d.unit || DEF_UNIT))) classes.push({ id, unit: d.unit || DEF_UNIT, ...d });
     } else if (coll === "coaches") { if (!user && !parentOk) delete d.wa; coaches.push({ id, ...d }); }
     else if (coll === "units") {
-      if (!scope || scope.units.has(uk(d.name || id))) { const { fee, ...rest } = d; units.push({ id, ...(user ? rest : d) }); }
+      if (!scope || scope.units.has(uk(d.name || id))) { const { fee, ...rest } = d; units.push({ id, ...rest }); }   // tarif tidak pernah dikirim lewat jalur ini
     }
   }
 

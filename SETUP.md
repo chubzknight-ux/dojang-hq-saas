@@ -19,7 +19,7 @@ Project → Settings → Bindings → Add → D1 database
 ## 4. Isi Environment variables (Settings → Variables and Secrets)
 Wajib:
 - `SUPERADMIN_PIN` — kata sandi Super Admin (pemilik platform). Pakai minimal 12 karakter, acak. Tanpa ini Super Admin tidak bisa masuk (tidak ada PIN bawaan).
-- `TOKEN_SECRET` — teks acak panjang (32+ karakter) untuk menandatangani login admin dan pelatih. Beda dengan `SUPERADMIN_PIN`. Tanpa ini admin tidak bisa masuk.
+- `TOKEN_SECRET` — teks acak panjang (32+ karakter) untuk menandatangani login admin, pelatih, dan Portal Orang Tua. Beda dengan `SUPERADMIN_PIN`. **Wajib**: tanpa ini admin dan pelatih tidak bisa masuk (tidak ada lagi cadangan memakai `SUPERADMIN_PIN`).
 
 Opsional (fitur Analisa Video AI):
 - Binding Workers AI dengan nama `AI`, atau
@@ -48,7 +48,9 @@ Setelah mengubah variabel, deploy ulang.
 - Admin terkunci otomatis bila 12 jam tidak dipakai. Setiap simpan/hapus oleh admin tercatat di Riwayat aktivitas.
 
 ## Keamanan
-- Login admin dibatasi 10 percobaan gagal per 15 menit per IP.
+- Login admin dibatasi 10 percobaan per 15 menit per IP **dan** 20 percobaan per 15 menit per username (menahan tebakan PIN dari banyak IP). Login pelatih: 15x / 15 menit per IP dan 5x / 15 menit per akun; admin yang memberi sandi baru membuka kunci akun pelatih itu.
+- PIN admin klub minimal 6 karakter (disarankan 8+ campuran huruf dan angka).
+- Token Super Admin tidak memuat hash PIN (versi PIN di token dibuat dengan HMAC `TOKEN_SECRET`), jadi token yang bocor tidak bisa dipakai menebak `SUPERADMIN_PIN` secara offline.
 - Sandi pelatih dan PIN admin klub disimpan ter-hash (PBKDF2). PIN lama yang masih berupa teks otomatis di-hash saat admin klub berhasil masuk berikutnya.
 - Setelah masuk, aplikasi memakai token bertanda tangan (admin klub 7 hari, Super Admin 12 jam). PIN tidak disimpan di HP dan tidak dikirim di tiap permintaan. Mengganti PIN (atau `SUPERADMIN_PIN`) otomatis mengeluarkan sesi lama.
 - PIN tidak pernah dikirim balik ke aplikasi. Saat Super Admin mengubah data klub, kolom PIN yang dikosongkan berarti PIN tidak diganti.
@@ -60,6 +62,12 @@ Setelah mengubah variabel, deploy ulang.
 - Koleksi internal (`staff`, `clubs`, `invoices`, `billing_settings`, `ai_usage`, Champion) tidak bisa diubah lewat API data umum. Kuota harian Analisa Video tidak bisa direset oleh admin klub dan dihitung atomik (permintaan bersamaan tidak bisa melewati batas; kuota dikembalikan bila analisa gagal).
 - Batas murid & unit per paket dicek setiap kali data baru dihitung, termasuk saat murid cuti diaktifkan lagi.
 - Unggahan data lewat API dibatasi 2 MB. Data dari pengguna selalu di-escape sebelum tampil.
+- API data umum hanya menerima koleksi data klub yang dikenal (murid, absensi, iuran, penilaian, jadwal, unit, pelatih, pengumuman, TC, prospek, pengaturan). Dokumen tanpa pemilik (`clubId`) tidak bisa dibaca, diklaim, atau dihapus klub mana pun.
+- Logo dan gambar QRIS hanya diterima sebagai gambar PNG / JPG / WEBP / GIF (data URI base64), dicek di server dan di aplikasi, supaya logo dari satu klub tidak bisa menyisipkan skrip ke layar Super Admin atau orang tua.
+- ID murid baru (yang juga menjadi tautan Portal Orang Tua) dibuat dengan generator acak kriptografi. Kata nama yang terlihat di ID murid (data lama seperti `alya-putri`) tidak cukup untuk masuk portal: orang tua harus mengetik nama lengkap.
+- Profil publik pelatih tidak mengirim tarif unit; akun pelatih tidak menerima nomor WA, tarif, maupun riwayat bayar murid.
+- Update aplikasi dari Panel Super Admin hanya menerima path file relatif biasa (tanpa `..`).
+- Setelah update ini semua sesi Super Admin perlu masuk ulang sekali (format token berubah).
 - Untuk pengamanan Super Admin yang lebih kuat, pasang Cloudflare Access (Zero Trust → Access → Applications → Self-hosted, domain aplikasi, policy Allow untuk email Anda, login One-time PIN). Gratis sampai 50 pengguna.
 
 ## Catatan

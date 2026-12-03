@@ -21,7 +21,7 @@ import * as allApi from "./all.js";
 import * as staffApi from "./staff.js";
 import * as portalApi from "./portal.js";
 import { llmChat, chatProvider } from "./_llm.js";
-import { liburOn, bebasIuran, inCuti, cutiMonth } from "./_libur.js";
+import { liburOn, inCuti, iuranBulan, iuranMode } from "./_libur.js";
 import { helpText, searchHelp } from "./_help.js";
 
 const BELTS = ["Putih", "Kuning", "Kuning strip", "Hijau", "Hijau strip", "Biru", "Biru strip", "Merah", "Merah strip 1", "Merah strip 2", "Hitam"];
@@ -97,7 +97,7 @@ export function clubContext(role, raw, today) {
   if (F.unitSes.size) L.push("Sesi latihan tercatat 30 hari terakhir: " + [...F.unitSes].map(([u, n]) => `${u} ${n} sesi`).join(", "));
   const active = F.list.filter(x => !x.st.cuti), cuti = F.list.length - active.length;
   L.push(`Murid aktif: ${active.length}${cuti ? `, cuti: ${cuti}` : ""}${(d.students || []).length > MAX_STUDENTS ? ` (ditampilkan ${MAX_STUDENTS} pertama)` : ""}`);
-  if (showPay) L.push(`Iuran ${ym}: ${active.filter(x => !x.owed.includes(ym)).length} dari ${active.length} murid aktif sudah bayar atau bebas iuran`);
+  if (showPay) L.push(`Iuran ${ym}: ${active.filter(x => !x.owed.includes(ym)).length} dari ${active.length} murid aktif sudah bayar atau bebas iuran. Aturan iuran saat cuti/libur di klub ini: ${F.mode === "prorata" ? "PRO-RATA (iuran dipotong per hari cuti + hari libur bulan yang dicentang, dibulatkan Rp 1.000)" : "SEPARUH BULAN (bulan bebas iuran bila cuti minimal separuh bulan atau dicentang di pengumuman libur)"}`);
   L.push("Daftar murid (nama · unit · sabuk · usia · kelas sekolah · hadir 30 hari / sesi unit · terakhir hadir · nilai · status" + (showPay ? " · iuran" : "") + "):");
   for (const x of F.list) {
     const st = x.st;
@@ -132,6 +132,9 @@ export function clubFacts(role, raw, today) {
   const d = role === "pelatih" ? raw : (raw.data || {});
   const students = (d.students || []).slice(0, MAX_STUDENTS);
   const attendance = d.attendance || [], payments = d.payments || [], evaluations = d.evaluations || [], peng = d.pengumuman || [];
+  const mode = iuranMode((d.settings || []).find(x => x && x.id === "iuran"));
+  // bulan yang bebas iuran penuh (libur dicentang / cuti, sesuai aturan klub) tidak dihitung tunggakan
+  const freeM = (st, m) => { const w = iuranBulan(peng, st, m, 1, mode).why; return w === "libur" || w === "cuti"; };
   const from30 = addDays(today, -30), ym = ymOf(today);
   // kehadiran 30 hari terakhir: sesi = tanggal ada murid unit itu yang hadir
   const unitOfId = new Map(students.map(st => [String(st.id), unitsOf(st)]));
@@ -163,13 +166,13 @@ export function clubFacts(role, raw, today) {
     const paidM = m => (payMonths.get(m) || new Set()).has(id) || (Array.isArray(st.paidMonths) && st.paidMonths.some(x => ymOf(x) === m));
     const start = ymOf(st.sejak) || "0000-00";
     // bulan libur bebas iuran dan bulan yang sebagian besar cuti tidak dihitung tunggakan
-    const owed = role === "admin" && !st.cuti ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m) && !bebasIuran(peng, st.unit, m) && !cutiMonth(st, m)) : [];
+    const owed = role === "admin" && !st.cuti ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m) && !freeM(st, m)) : [];
     // sesi murid ini: tanggal latihan unitnya, tanpa sebelum mulai berlatih dan tanpa masa cuti (hari ia hadir tetap dihitung)
     const ds = new Set();
     for (const u of us) for (const d of unitDates.get(u) || []) if ((d >= String(st.sejak || "") && !inCuti(st, d)) || hadirOn.has(id + "|" + d)) ds.add(d);
     return { st, id, us, ses: ds.size, hadir: presentBy.get(id) || 0, last: lastBy.get(id) || "", evalDate: lastEval.get(id) || "", owed };
   });
-  return { list, ym, unitSes: new Map([...unitDates].map(([u, ds]) => [u, ds.size])) };
+  return { list, ym, mode, unitSes: new Map([...unitDates].map(([u, ds]) => [u, ds.size])) };
 }
 
 // ===== Jawaban cepat tanpa AI (gratis, tanpa kuota) untuk pertanyaan yang paling sering =====

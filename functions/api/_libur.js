@@ -28,6 +28,46 @@ export function cutiMonth(st, m) {
   }
   return n * 2 >= days;
 }
+// ===== Iuran saat cuti / libur ===== (sama dengan iuranBulan di js/app-core.js)
+// mode "separuh" (bawaan): bulan bebas iuran bila dicentang di pengumuman libur atau cuti >= separuh bulan.
+// mode "prorata": dipotong sebanding hari cuti + hari libur (bulan yang dicentang), dibulatkan ke Rp 1.000.
+export const daysInM = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate();
+export function feeOffDays(list, st, m) {
+  const days = daysInM(m), a = m + "-01", b = m + "-" + String(days).padStart(2, "0"), cuti = new Set(), lib = new Set();
+  const add = (set, x, y) => {
+    x = x > a ? x : a; y = y < b ? y : b;
+    for (let d = +x.slice(8, 10); x <= y && d <= +y.slice(8, 10); d++) set.add(d);
+  };
+  for (const r of cutiRanges(st)) add(cuti, r.dari, r.sampai);
+  for (const u of liburOf(list))
+    if (Array.isArray(u.bebasIuran) && u.bebasIuran.includes(m) && (!u.unit || low(u.unit) === low((st && st.unit) || "Utama"))) add(lib, u.liburDari, u.liburSampai);
+  return { days, off: new Set([...cuti, ...lib]).size, cuti: cuti.size, libur: lib.size };
+}
+export function iuranBulan(list, st, m, fee, mode) {
+  const full = Math.max(0, Number(fee) || 0);
+  if (mode === "prorata") {
+    const o = feeOffDays(list, st, m);
+    if (!o.off) return { amt: full, full, off: 0, days: o.days, why: "" };
+    if (o.off >= o.days) return { amt: 0, full, off: o.off, days: o.days, why: o.cuti ? "cuti" : "libur" };
+    const amt = full ? Math.max(1000, Math.round(full * (o.days - o.off) / o.days / 1000) * 1000) : 0;
+    return { amt: Math.min(full, amt), full, off: o.off, days: o.days, why: "prorata" };
+  }
+  const why = bebasIuran(list, st && st.unit, m) ? "libur" : cutiMonth(st, m) ? "cuti" : "";
+  return { amt: why ? 0 : full, full, off: 0, days: daysInM(m), why };
+}
+// aturan iuran klub dari dokumen settings/iuran (bawaan: separuh bulan)
+export const iuranMode = d => (d && d.mode === "prorata" ? "prorata" : "separuh");
+// Tarif bulanan murid: tarif khusus murid, lalu tarif unit utamanya, lalu Rp 500.000 (sama dengan studentFee di js/app-admin.js)
+export const FEE_DEFAULT = 500000;
+const slugU = x => String(x || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
+export function feeOf(st, units) {
+  if (st && st.fee !== undefined && st.fee !== null && st.fee !== "" && Number(st.fee) >= 0) return Number(st.fee);
+  const k = slugU((st && st.unit) || "Utama");
+  const u = (Array.isArray(units) ? units : []).find(x => x && slugU(x.name || x.id) === k);
+  const f = u && Number(u.fee);
+  return f > 0 ? f : FEE_DEFAULT;
+}
+
 // Murid cuti diaktifkan lagi: catat periode cutinya (dari tanggal cuti sampai kemarin) ke cutiHist,
 // supaya bulan & tanggal selama cuti tidak dihitung tunggakan / bolos setelah murid aktif lagi.
 export function withCutiHist(had, next, today) {

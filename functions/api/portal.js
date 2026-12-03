@@ -1,6 +1,6 @@
-import { J, clubRows, authenticate } from "./_auth.js";
+import { J, clubRows, authenticate, getDoc } from "./_auth.js";
 import { clubInfo, hitLimit, ageOf, wibToday } from "./staff.js";
-import { liburOf, bebasIuran, attSessions, unitsOf, cutiMonth } from "./_libur.js";
+import { liburOf, bebasIuran, attSessions, unitsOf, iuranBulan, iuranMode, feeOf } from "./_libur.js";
 
 // ===== Pengaman Portal Orang Tua =====
 // Orang tua membuka tautan lalu mengetik NAMA ANAK sekali per perangkat. Server lalu memberi token bertanda tangan
@@ -38,11 +38,14 @@ export async function tokenIds(env, tok) {
 // Diterima: nama lengkap, atau salah satu kata dari nama (minimal 3 huruf), kecuali kata umum seperti "Muhammad".
 const COMMON = new Set(["muhammad", "muhamad", "mohammad", "mohamad", "mochammad", "mochamad", "muhammed", "moh", "muh", "mhd"]);
 const norm = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
-function nameMatches(typed, fullName) {
+// Kata yang terlihat di ID murid (tautan portal, mis. "alya-putri" dari data lama / impor) bukan rahasia:
+// kata seperti itu tidak cukup sendirian, orang tua harus mengetik nama lengkap.
+function nameMatches(typed, fullName, sid) {
   const t = norm(typed), f = norm(fullName);
   if (!t || !f) return false;
   if (t === f) return true;
   if (t.includes(" ") || t.length < 3 || COMMON.has(t)) return false;
+  if (sid && norm(sid).split(" ").includes(t)) return false;
   return f.split(" ").includes(t);
 }
 const NEED = () => Response.json({ error: "verify", need: "name" }, { status: 401, headers: { "Cache-Control": "no-store" } });
@@ -88,7 +91,7 @@ export async function onRequestPost({ request, env }) {
   const family = fk ? students.filter(s => s.id === st.id || famKey(s) === fk) : [st];
   // body.self: akses murid langsung (Champion) — nama harus cocok dengan murid itu sendiri, token hanya untuk dia (tanpa saudara)
   const self = body.self === true;
-  if (!(self ? nameMatches(typed, st.n) : family.some(s => nameMatches(typed, s.n)))) return WRONG;
+  if (!(self ? nameMatches(typed, st.n, st.id) : family.some(s => nameMatches(typed, s.n, st.id)))) return WRONG;
   const { blocked } = await clubOf(env, st.clubId);
   if (blocked) return Response.json({ error: "Portal dojang ini sedang tidak aktif." }, { status: 402 });
   return Response.json({ ok: true, token: await makeToken(env, (self ? [st] : family).map(s => String(s.id)), st.clubId), ids: (self ? [st] : family).map(s => String(s.id)) }, { headers: { "Cache-Control": "no-store" } });
@@ -134,9 +137,13 @@ export async function onRequestGet({ request, env }) {
     if (String(club.expiresAt) < today) return J({ error: "Portal dojang ini sedang tidak aktif." }, 402);
   }
 
-  const rows = await clubRows(env, clubId, ["students", "attendance", "payments", "evaluations", "classes", "pengumuman", "tc", "tc_absen"]);
+  const rows = await clubRows(env, clubId, ["students", "attendance", "payments", "evaluations", "classes", "pengumuman", "tc", "tc_absen", "units"]);
   const by = c => rows.filter(r => r.coll === c).map(r => ({ id: r.id, ...r.d }));
-  const students = by("students"), attendance = by("attendance"), payments = by("payments"), evaluations = by("evaluations"), classes = by("classes"), pengumuman = by("pengumuman"), tcs = by("tc"), tcAbs = by("tc_absen");
+  const students = by("students"), attendance = by("attendance"), payments = by("payments"), evaluations = by("evaluations"), classes = by("classes"), pengumuman = by("pengumuman"), tcs = by("tc"), tcAbs = by("tc_absen"), units = by("units");
+  // aturan iuran klub (separuh bulan / pro-rata) dan tarif anak ini (tarif khusus, atau tarif unitnya)
+  const setIur = await getDoc(env, clubId, "settings", "iuran");
+  const mode = iuranMode(setIur && setIur.data), fee = feeOf(st, units);
+  const iurOf = ym => iuranBulan(pengumuman, st, ym, fee, mode);
 
   const sid = String(st.id).trim();
   const sidLow = sid.toLowerCase();
@@ -161,7 +168,15 @@ export async function onRequestGet({ request, env }) {
   const bebasM = new Set();
   liburOf(pengumuman).forEach(u => (Array.isArray(u.bebasIuran) ? u.bebasIuran : []).forEach(m => { const ym = String(m || "").slice(0, 7); if (/^\d{4}-\d{2}$/.test(ym) && bebasIuran(pengumuman, st.unit, ym)) bebasM.add(ym); }));
   bebasM.forEach(ym => { if (!payMap.has(ym)) payMap.set(ym, false); });
-  const normalizedPayments = [...payMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, lunas]) => ({ id: ym, month: ym, lunas, ...(!lunas && bebasM.has(ym) ? { libur: true } : {}), ...(!lunas && /^\d{4}-\d{2}$/.test(ym) && cutiMonth(st, ym) ? { cuti: true } : {}) }));
+  // tiap bulan: lunas, atau tagihannya (sudah dipotong cuti / libur sesuai aturan klub). libur / cuti = bebas iuran penuh.
+  const normalizedPayments = [...payMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, lunas]) => {
+    if (lunas || !/^\d{4}-\d{2}$/.test(ym)) return { id: ym, month: ym, lunas };
+    const r = iurOf(ym);
+    return { id: ym, month: ym, lunas, amt: r.amt, ...(r.why === "libur" ? { libur: true } : r.why === "cuti" ? { cuti: true } : r.why === "prorata" ? { prorata: true } : {}) };
+  });
+  // iuran bulan ini (WIB) untuk kartu status di portal
+  const ymNow = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 7), rNow = iurOf(ymNow);
+  const iuran = { ym: ymNow, mode, full: rNow.full, amt: rNow.amt, why: rNow.why, off: rNow.off, days: rNow.days };
 
   const fk = fKey(st);
   const siblings = fk
@@ -180,6 +195,7 @@ export async function onRequestGet({ request, env }) {
     // hanya sesi unit anak ini, tanpa hari libur (sebelumnya semua tanggal klub, jadi latihan unit lain & libur terhitung bolos)
     attendance: attSessions(students, attendance, pengumuman, st),
     payments: normalizedPayments,
+    iuran,
     evaluations: evaluations
       .filter(e => e.ev && (e.ev[sid] || e.ev[st.id]) && !(e.type === "coach_eval"))
       .map(e => ({ id: e.id, date: e.date || String(e.id || "").slice(0, 10), coach: e.coach || "Pelatih", ...(e.ev[sid] || e.ev[st.id]) })),

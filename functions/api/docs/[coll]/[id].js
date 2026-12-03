@@ -1,4 +1,4 @@
-import { J, authenticate, getDoc, putDoc, delDoc, PROTECTED, hashPin } from "../../_auth.js";
+import { J, authenticate, getDoc, putDoc, delDoc, PROTECTED, CLUB_COLLS, hashPin, safeImg } from "../../_auth.js";
 import { audit } from "../../staff.js";
 import { planOfClub, usageOf, wibToday } from "../../_billing.js";
 import { withCutiHist } from "../../_libur.js";
@@ -12,16 +12,23 @@ const readBody = async request => {
 const MAX_BODY = 2_000_000;
 const tooBig = b => JSON.stringify(b).length > MAX_BODY;
 
+class PinError extends Error {}
+
 // Data klub dari Super Admin: PIN baru di-hash dan tidak pernah disimpan sebagai teks.
 // Bila PIN tidak diisi, hash lama dipertahankan (aplikasi tidak pernah menerima PIN, jadi tidak bisa mengirim ulang).
 async function clubDoc(b, cur) {
   const { adminPin, adminPinHash: _ignored, ...rest } = b;
+  if ("logo" in rest) rest.logo = safeImg(rest.logo);
   const pin = String(adminPin || "").trim();
+  if (pin && pin.length < 6) throw new PinError("PIN admin minimal 6 karakter (disarankan 8 atau lebih, campuran huruf dan angka).");
   if (pin) return { ...rest, adminPinHash: await hashPin(pin) };
   if (cur && cur.adminPinHash) return { ...rest, adminPinHash: cur.adminPinHash };
   if (cur && cur.adminPin) return { ...rest, adminPin: cur.adminPin }; // PIN lama (teks), di-hash saat admin klub masuk
   return rest;
 }
+
+// Logo klub (settings/logo): hanya gambar data URI base64, maks ~400 KB
+const badLogo = (coll, id, d) => coll === "settings" && id === "logo" && d && d.data != null && d.data !== "" && !safeImg(d.data, 400000);
 
 // Nama yang mudah dibaca untuk Riwayat Aktivitas (murid: n, pelatih/unit: name)
 const labelOf = d => { if (!d || typeof d !== "object") return ""; const v = d.n || d.name || d.judul || ""; return typeof v === "string" ? v.slice(0, 80) : ""; };
@@ -55,8 +62,8 @@ function needsPlanCheck(auth, coll, existing, next) {
   return false;
 }
 
-// Koleksi khusus (akun pelatih, daftar klub) hanya lewat jalur masing-masing
-const blocked = (params, auth) => params.coll !== "clubs" && PROTECTED.has(params.coll);
+// Koleksi khusus (akun pelatih, daftar klub) hanya lewat jalur masing-masing; selain itu hanya koleksi data klub yang dikenal
+const blocked = (params, auth) => params.coll !== "clubs" && (PROTECTED.has(params.coll) || !CLUB_COLLS.has(params.coll));
 
 export async function onRequestPut({ params, env, request }) {
   const auth = await authenticate(env, request);
@@ -71,8 +78,10 @@ export async function onRequestPut({ params, env, request }) {
   if (params.coll === "clubs") {
     if (auth.role !== "superadmin") return J({ error: "forbidden" }, 403);
     const old = await env.DB.prepare("SELECT data FROM docs WHERE coll = 'clubs' AND id = ?").bind(params.id).first();
+    let doc;
+    try { doc = await clubDoc(b, old ? JSON.parse(old.data) : null); } catch (e) { if (e instanceof PinError) return J({ error: e.message }, 400); throw e; }
     await env.DB.prepare("INSERT OR REPLACE INTO docs(coll, id, data) VALUES('clubs', ?, ?)")
-      .bind(params.id, JSON.stringify(await clubDoc(b, old ? JSON.parse(old.data) : null)))
+      .bind(params.id, JSON.stringify(doc))
       .run();
     return J({ ok: true });
   }
@@ -88,6 +97,7 @@ export async function onRequestPut({ params, env, request }) {
     if (lim) return J({ error: lim, upgrade: true }, 402);
   }
 
+  if (badLogo(params.coll, params.id, b)) return J({ error: "Logo harus berupa gambar PNG / JPG / WEBP." }, 400);
   if (params.coll === "students") b = withCutiHist(existing && existing.data, b, wibToday());
   if (!(await putDoc(env, auth.clubId, params.coll, params.id, b))) return J({ error: "forbidden cross-tenant" }, 403);
   await log(env, auth, "data_simpan", params.coll, params.id, b);
@@ -108,7 +118,8 @@ export async function onRequestPatch({ params, env, request }) {
     if (auth.role !== "superadmin") return J({ error: "forbidden" }, 403);
     const cur = await env.DB.prepare("SELECT data FROM docs WHERE coll = 'clubs' AND id = ?").bind(params.id).first();
     const curD = cur ? JSON.parse(cur.data) : {};
-    const merged = { ...curD, ...(await clubDoc(b, curD)) };
+    let merged;
+    try { merged = { ...curD, ...(await clubDoc(b, curD)) }; } catch (e) { if (e instanceof PinError) return J({ error: e.message }, 400); throw e; }
     await env.DB.prepare("INSERT OR REPLACE INTO docs(coll, id, data) VALUES('clubs', ?, ?)")
       .bind(params.id, JSON.stringify(merged))
       .run();
@@ -126,6 +137,7 @@ export async function onRequestPatch({ params, env, request }) {
   if (mergeIds && (!b.ids || typeof b.ids !== "object" || Array.isArray(b.ids))) return J({ error: "bad ids" }, 400);
   const old = cur ? cur.data : {};
   let merged = mergeIds ? { ...old, ...b, ids: { ...(old.ids && typeof old.ids === "object" ? old.ids : {}), ...b.ids } } : { ...old, ...b };
+  if (badLogo(params.coll, params.id, merged)) return J({ error: "Logo harus berupa gambar PNG / JPG / WEBP." }, 400);
   if (params.coll === "students") merged = withCutiHist(cur && cur.data, merged, wibToday());
   // PATCH juga bisa membuat data baru atau mengaktifkan lagi murid cuti, jadi ikut dicek batas paketnya
   if (needsPlanCheck(auth, params.coll, cur, merged)) {

@@ -11,7 +11,7 @@
 //   POST {action:"confirm", invoice}     konfirmasi pembayaran manual -> masa aktif otomatis diperpanjang
 //   POST {action:"reject", invoice}      tolak / batalkan tagihan
 //   POST {action:"record", club, plan, months, amount, note}   catat pembayaran yang diterima di luar sistem (tunai, dll.)
-import { authenticate, cleanSlug } from "./_auth.js";
+import { authenticate, cleanSlug, safeImg } from "./_auth.js";
 import { hitLimit } from "./staff.js";
 import {
   DURATIONS, clip, wibToday, loadSettings, priceFor, loadClubRow, loadInvoice, saveInvoice, markPaid, planOfClub, usageOf, normPlan,
@@ -22,7 +22,7 @@ const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: 
 
 const clubView = c => ({
   id: c.id, name: c.name || c.id, plan: c.plan || "", expiresAt: c.expiresAt || "", status: c.status || "active",
-  headCoach: c.headCoach || "", logo: c.logo && c.logo.length < 60000 ? c.logo : ""
+  headCoach: c.headCoach || "", logo: safeImg(c.logo, 60000)
 });
 
 function cleanSettings(s) {
@@ -41,7 +41,7 @@ function cleanSettings(s) {
   const dc = {};
   for (const k of ["3", "6", "12"]) dc[k] = Math.min(90, Math.max(0, Math.round(Number(s.discounts && s.discounts[k]) || 0)));
   const b = s.bank || {};
-  const qris = typeof s.qrisImage === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(s.qrisImage) && s.qrisImage.length < 600000 ? s.qrisImage : "";
+  const qris = safeImg(s.qrisImage, 600000);
   return {
     plans, discounts: dc,
     bank: { bank: clip(b.bank, 40), number: clip(b.number, 40), holder: clip(b.holder, 60) },

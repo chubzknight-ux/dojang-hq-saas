@@ -66,15 +66,24 @@ const sha10 = async s => b64u(new Uint8Array(await crypto.subtle.digest("SHA-256
 const hmacKey = env => crypto.subtle.importKey("raw", enc.encode(String(env.TOKEN_SECRET)), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 // Versi PIN di dalam token: bila PIN diganti, token lama otomatis tidak berlaku
 const clubPv = c => sha10("c|" + (c.adminPinHash || c.adminPin || ""));
-const saPv = env => sha10("s|" + String(env.SUPERADMIN_PIN || env.DOJANG_PIN || ""));
+// Super Admin tidak punya hash tersimpan, jadi versinya dibuat dengan HMAC (kunci TOKEN_SECRET), bukan hash biasa dari PIN:
+// isi token bisa dibaca siapa pun yang memegangnya, dan hash biasa dari PIN bisa ditebak offline sampai ketemu PIN-nya.
+const saPv = async env => {
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode("sa-pv|" + String(env.SUPERADMIN_PIN || env.DOJANG_PIN || ""))));
+  return b64u(sig).slice(0, 16);
+};
 
 export async function makeAdminToken(env, role, user, clubId, pv) {
   const payload = b64u(enc.encode(JSON.stringify({ r: role, u: user, c: clubId || "", pv, ex: Date.now() + ADMIN_TOKEN_MS[role] })));
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(payload)));
   return payload + "." + b64u(sig);
 }
+// Gambar (logo, QRIS) hanya diterima sebagai data URI base64 gambar biasa. Teks lain di atribut src bisa menjalankan skrip
+// di browser orang lain (mis. logo nakal dari satu klub yang terbuka di layar Super Admin atau orang tua).
+export const safeImg = (u, max = 600000) =>
+  typeof u === "string" && u.length < max && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(u) ? u : "";
 // Data klub yang aman dikirim ke aplikasi: tanpa PIN / hash PIN
-export const stripSecrets = c => { if (!c) return c; const { adminPin, adminPinHash, ...rest } = c; return rest; };
+export const stripSecrets = c => { if (!c) return c; const { adminPin, adminPinHash, ...rest } = c; if ("logo" in rest) rest.logo = safeImg(rest.logo); return rest; };
 
 // Klub tidak aktif (ditangguhkan / kedaluwarsa)? Kembalikan pesan galat, atau null bila aktif.
 function clubBlocked(c) {
@@ -127,15 +136,18 @@ export async function passwordAuth(env, req, user, pin, targetClub) {
   const saPin = String(env.SUPERADMIN_PIN || env.DOJANG_PIN || "").trim();
 
   const ip = req.headers.get("CF-Connecting-IP") || "unknown";
-  const rlKey = "adm:" + ip;
-  const RL_WIN = 15 * 60000, RL_MAX = 10;
-  // Setiap percobaan dihitung DULU secara atomik (10x / 15 menit / IP); berhasil masuk = hitungan dihapus.
+  const rlKey = "adm:" + ip, rlUser = "admu:" + user.slice(0, 60);
+  const RL_WIN = 15 * 60000, RL_MAX = 10, RL_USER_MAX = 20;
+  // Setiap percobaan dihitung DULU secara atomik: 10x / 15 menit per IP, dan 20x / 15 menit per username
+  // (menahan tebakan PIN dari banyak IP sekaligus). Berhasil masuk = kedua hitungan dihapus.
   // Permintaan tanpa user/PIN (token) tidak dihitung.
-  if (user && pin && (await rlBump(env, rlKey, RL_WIN)) > RL_MAX) {
-    return { ok: false, status: 429, error: "Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi." };
+  if (user && pin) {
+    const tooMany = { ok: false, status: 429, error: "Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi." };
+    if ((await rlBump(env, rlKey, RL_WIN)) > RL_MAX) return tooMany;           // IP yang sudah diblokir tidak ikut menghabiskan jatah akun
+    if ((await rlBump(env, rlUser, RL_WIN)) > RL_USER_MAX) return tooMany;
   }
   const fail = async (status, error) => ({ ok: false, status, error });
-  const okRl = async () => { if (user && pin) await rlClear(env, rlKey); };
+  const okRl = async () => { if (user && pin) { await rlClear(env, rlKey); await rlClear(env, rlUser); } };
 
   if (user && pin && saPin && user === saUser && eq(pin, saPin)) {
     await okRl();
@@ -196,13 +208,18 @@ export const logicalId = (coll, id) => {
 // Koleksi yang tidak boleh diubah lewat API umum (punya jalur khusus dan berisi kata sandi / catatan internal)
 export const PROTECTED = new Set(["staff", "staff_rl", "clubs", "audit_log", "champion", "champion_foto", "champion_pr", "invoices", "billing_settings", "ai_usage", "techlog", "pose_cfg"]);
 
+// Koleksi data klub yang boleh ditulis lewat API umum /api/docs (sama dengan yang dipakai aplikasi admin).
+// Nama koleksi lain ditolak, supaya API tidak bisa dipakai sebagai tempat simpan data sembarang.
+export const CLUB_COLLS = new Set(["students", "attendance", "payments", "leads", "classes", "evaluations", "coach_evaluations", "coaches", "units", "pengumuman", "tc", "tc_absen", "settings"]);
+
 // Baca satu dokumen klub: versi berawalan dulu, lalu versi lama bila memang milik klub ini
 export async function getDoc(env, clubId, coll, id) {
   const sid = storeId(clubId, coll, id);
   let row = await env.DB.prepare("SELECT data FROM docs WHERE coll=? AND id=?").bind(coll, sid).first();
   if (row) {
     const d = JSON.parse(row.data);
-    return d.clubId && d.clubId !== clubId ? { foreign: true } : { data: d, legacy: false };
+    // dokumen tanpa clubId bukan milik klub mana pun: diperlakukan sebagai milik pihak lain (tidak bisa dibaca / diklaim)
+    return d.clubId !== clubId ? { foreign: true } : { data: d, legacy: false };
   }
   if (sid !== id) {
     row = await env.DB.prepare("SELECT data FROM docs WHERE coll=? AND id=?").bind(coll, id).first();
@@ -219,7 +236,7 @@ export async function putDoc(env, clubId, coll, id, obj) {
   const sid = storeId(clubId, coll, id);
   const r = await env.DB.prepare(
     "INSERT INTO docs(coll,id,data) VALUES(?1,?2,?3) ON CONFLICT(coll,id) DO UPDATE SET data=excluded.data " +
-    "WHERE coalesce(json_extract(docs.data,'$.clubId'),'')='' OR json_extract(docs.data,'$.clubId')=?4"
+    "WHERE json_extract(docs.data,'$.clubId')=?4"
   ).bind(coll, sid, JSON.stringify({ ...obj, clubId }), clubId).run();
   if (r && r.meta && r.meta.changes === 0) return false;
   if (sid !== id) {   // buang salinan lama milik klub ini supaya tidak dobel
@@ -229,7 +246,7 @@ export async function putDoc(env, clubId, coll, id, obj) {
 }
 export async function delDoc(env, clubId, coll, id) {
   const sid = storeId(clubId, coll, id);
-  await env.DB.prepare("DELETE FROM docs WHERE coll=? AND id=? AND (coalesce(json_extract(data,'$.clubId'),'')='' OR json_extract(data,'$.clubId')=?)").bind(coll, sid, clubId).run();
+  await env.DB.prepare("DELETE FROM docs WHERE coll=? AND id=? AND json_extract(data,'$.clubId')=?").bind(coll, sid, clubId).run();
   if (sid !== id) await env.DB.prepare("DELETE FROM docs WHERE coll=? AND id=? AND json_extract(data,'$.clubId')=?").bind(coll, id, clubId).run();
 }
 // Ambil semua dokumen satu koleksi (atau beberapa) milik klub, id sudah dibersihkan, versi berawalan menang atas versi lama

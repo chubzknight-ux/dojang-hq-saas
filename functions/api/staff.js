@@ -3,7 +3,7 @@
 // Super Admin juga bisa, lewat header X-Target-Club.
 // Semua data pelatih tersimpan di tabel "docs", koleksi "staff", dengan id "<klub>__<username>".
 
-import { authenticate, cleanSlug, getDoc, putDoc, clubRows, ensureSchema, rlBump } from "./_auth.js";
+import { authenticate, cleanSlug, getDoc, putDoc, clubRows, ensureSchema, rlBump, rlClear, safeImg } from "./_auth.js";
 
 const J = (d, s = 200) => new Response(JSON.stringify(d), {
   status: s,
@@ -37,9 +37,10 @@ async function pbkdf2(pass, salt) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ITER }, key, 256));
 }
 
-// Rahasia untuk menandatangani token login pelatih. Isi TOKEN_SECRET di Cloudflare (teks acak panjang).
-// Kalau belum ada, dipakai SUPERADMIN_PIN / DOJANG_PIN supaya tetap jalan.
-const secretOf = env => String(env.TOKEN_SECRET || env.SUPERADMIN_PIN || env.DOJANG_PIN || "");
+// Rahasia untuk menandatangani token login pelatih: WAJIB TOKEN_SECRET (teks acak panjang) di Cloudflare.
+// Dulu memakai SUPERADMIN_PIN sebagai cadangan, tetapi itu membuat setiap pelatih bisa menebak PIN Super Admin
+// secara offline dari token miliknya sendiri. Tanpa TOKEN_SECRET, login pelatih ditolak.
+const secretOf = env => String(env.TOKEN_SECRET || "");
 async function hmacKey(env) {
   return crypto.subtle.importKey("raw", enc.encode("dojang-staff-v2|" + secretOf(env)), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
 }
@@ -72,7 +73,7 @@ export async function clubInfo(env, c) {
     const d = await getDoc(env, c.id, "settings", "logo");
     if (d && d.data && typeof d.data.data === "string" && d.data.data) logo = d.data.data;
   } catch (e) { /* pakai logo bawaan klub */ }
-  return { id: c.id, name: c.name || c.id, headCoach: c.headCoach || "Kepala Pelatih", logo };
+  return { id: c.id, name: c.name || c.id, headCoach: c.headCoach || "Kepala Pelatih", logo: safeImg(logo) };
 }
 
 // Admin klub (atau Super Admin yang sedang membuka satu klub)
@@ -212,6 +213,14 @@ async function rlGet(env, request) {
   const r = await env.DB.prepare("SELECT data FROM docs WHERE coll='staff_rl' AND id=?").bind(ipOf(request)).first();
   return r ? JSON.parse(r.data) : null;
 }
+// Hitung satu percobaan DULU secara atomik (permintaan paralel tidak bisa lolos bersamaan), lalu bandingkan dengan batas.
+// true = sudah melewati batas.
+async function rlOver(env, id, max) {
+  const n = await rlBump(env, id, RL_WIN);
+  await rlSweep(env);
+  return n > max;
+}
+const acctKey = (clubId, username) => "stfu:" + clubId + "__" + username;
 export async function rlBlocked(env, request) {
   const d = await rlGet(env, request);
   return !!d && d.n >= RL_MAX && Date.now() - d.t < RL_WIN;
@@ -291,7 +300,7 @@ export async function onRequestGet({ request, env }) {
   for (const { coll, id, d } of rows) {
     if (coll === "students") {
       if (scope && !scope.ids.has(id)) continue;
-      delete d.wa; delete d.fee;
+      delete d.wa; delete d.fee; delete d.paidMonths;
       out.students.push({ id, ...d });
     } else if (coll === "attendance") {
       if (scope) {
@@ -359,27 +368,28 @@ export async function onRequestPost({ request, env }) {
 
   if (body.action === "login") {
     if (!secretOf(env)) return J({ error: "Server belum siap: isi variabel TOKEN_SECRET di Cloudflare." }, 500);
-    if (await rlBlocked(env, request)) return J(TOO_MANY, 429);
     const clubId = cleanSlug(body.club || "");
     const username = clip(body.username, 40).trim().toLowerCase();
     const password = clip(body.password, 100);
     const bad = { error: "Kode dojang, nama pengguna, atau kata sandi salah." };
+    // Batas atomik (dihitung sebelum kata sandi diperiksa): 15x / 15 menit per IP dan 5x / 15 menit per akun.
+    // Berhasil masuk = kedua hitungan dihapus. Pola lama "baca lalu tulis" bisa dilewati dengan banyak permintaan paralel.
+    if (await rlOver(env, ipOf(request), RL_MAX)) return J(TOO_MANY, 429);
+    const ak = acctKey(clubId, username);
+    if (clubId && validUser(username) && (await rlOver(env, ak, MAX_FAILS)))
+      return J({ error: "Terlalu banyak percobaan untuk akun ini. Coba lagi dalam " + LOCK_MIN + " menit." }, 429);
     const u = clubId && validUser(username) ? await getUser(env, clubId, username) : null;
 
-    if (!u) { await pbkdf2(password, rand(16)); await rlFail(env, request); return J(bad, 401); }   // samakan waktu respons
+    if (!u) { await pbkdf2(password, rand(16)); return J(bad, 401); }   // samakan waktu respons
 
     if (u.lockUntil && u.lockUntil > Date.now()) {
       const m = Math.ceil((u.lockUntil - Date.now()) / 60000);
       return J({ error: "Terlalu banyak percobaan. Coba lagi dalam " + m + " menit." }, 429);
     }
     const good = same(await pbkdf2(password, fromB64(u.salt)), fromB64(u.hash));
-    if (!good) {
-      u.fails = (u.fails || 0) + 1;
-      if (u.fails >= MAX_FAILS) { u.lockUntil = Date.now() + LOCK_MIN * 60000; u.fails = 0; }
-      await putUser(env, clubId, username, u);
-      await rlFail(env, request);
-      return J(bad, 401);
-    }
+    if (!good) return J(bad, 401);
+    await rlClear(env, ipOf(request));
+    await rlClear(env, ak);
     const c = await loadClub(env, clubId);
     if (c.error) return J({ error: c.error }, c.status || 403);
     if (u.pending) return J({ error: "Pendaftaran Anda masih menunggu persetujuan pelatih utama." }, 403);
@@ -393,12 +403,11 @@ export async function onRequestPost({ request, env }) {
   // ---- pelatih mendaftar sendiri; akun baru MENUNGGU persetujuan pelatih utama (admin klub) ----
   if (body.action === "register") {
     if (!secretOf(env)) return J({ error: "Server belum siap: isi variabel TOKEN_SECRET di Cloudflare." }, 500);
-    if (await rlBlocked(env, request)) return J(TOO_MANY, 429);
+    if (await rlOver(env, ipOf(request), RL_MAX)) return J(TOO_MANY, 429);   // pendaftaran ikut dibatasi per perangkat (atomik)
     const clubId = cleanSlug(body.club || "");
     const username = clip(body.username, 40).trim().toLowerCase();
     const name = clip(body.name, 80).trim();
     const password = clip(body.password, 100);
-    await rlFail(env, request);                      // pendaftaran ikut dibatasi per perangkat
     const c = await loadClub(env, clubId);
     if (c.error) return J({ error: "Kode dojang tidak ditemukan." }, 404);
     if (!validUser(username)) return J({ error: "Nama pengguna 3-30 karakter: huruf kecil, angka, titik, strip atau garis bawah." }, 400);
@@ -425,14 +434,12 @@ export async function onRequestPost({ request, env }) {
     const oldp = clip(body.old, 100), next = clip(body.next, 100);
     { const pp = pwProblem(next, user.username); if (pp) return J({ error: pp }, 400); }
     if (user.lockUntil && user.lockUntil > Date.now()) return J({ error: "Terlalu banyak percobaan. Coba lagi nanti." }, 429);
+    const ak = acctKey(user.clubId, user.username);
+    if (await rlOver(env, ak, MAX_FAILS)) return J({ error: "Terlalu banyak percobaan. Coba lagi nanti." }, 429);
     const good = same(await pbkdf2(oldp, fromB64(user.salt)), fromB64(user.hash));
     const { _club, ...rec } = user;
-    if (!good) {
-      rec.fails = (rec.fails || 0) + 1;
-      if (rec.fails >= MAX_FAILS) { rec.lockUntil = Date.now() + LOCK_MIN * 60000; rec.fails = 0; }
-      await putUser(env, user.clubId, user.username, rec);
-      return J({ error: "Kata sandi lama salah." }, 400);
-    }
+    if (!good) return J({ error: "Kata sandi lama salah." }, 400);
+    await rlClear(env, ak);
     const salt = rand(16);
     rec.salt = toB64(salt);
     rec.hash = toB64(await pbkdf2(next, salt));
@@ -516,6 +523,7 @@ export async function onRequestPost({ request, env }) {
       u.hash = toB64(await pbkdf2(password, salt));
       u.pv = toB64u(rand(9));          // mengganti ini membuat semua sesi lama otomatis keluar
       u.fails = 0; u.lockUntil = 0;
+      await rlClear(env, acctKey(clubId, username));   // sandi baru dari admin: buka kunci percobaan akun ini
       u.mustChange = true;             // sandi dari admin -> pelatih wajib menggantinya saat pertama masuk
     }
     u.updatedAt = new Date().toISOString();

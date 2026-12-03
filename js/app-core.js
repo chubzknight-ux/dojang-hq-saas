@@ -30,7 +30,7 @@ function setClubCtx(c, logo) {
   const f = document.getElementById("footName");
   if (f) f.textContent = CN() + " · Dojang HQ";
   if (logo === undefined) logo = c.logo || "";
-  window.__LOGO_DATA__ = logo || "";
+  window.__LOGO_DATA__ = safeImg(logo);
   applyLogoAll();
 }
 const BT3 = String.fromCharCode(96).repeat(3);
@@ -41,8 +41,12 @@ const DEFAULT_LOGO =
   encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#13247C"/><stop offset=".62" stop-color="#1D3FA6"/><stop offset=".62" stop-color="#C8102E"/><stop offset="1" stop-color="#C8102E"/></linearGradient></defs><circle cx="100" cy="100" r="96" fill="url(#g)"/><circle cx="100" cy="100" r="86" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="3"/><text x="100" y="118" text-anchor="middle" font-family="Impact,Arial Narrow,sans-serif" font-size="74" font-weight="700" fill="#fff">HQ</text><rect x="52" y="140" width="96" height="9" rx="4.5" fill="#111"/><rect x="118" y="140" width="30" height="9" rx="4.5" fill="#fff" opacity=".9"/></svg>',
   );
+// Gambar dari data (logo, QRIS) hanya diterima sebagai data URI base64 gambar biasa: teks lain bisa keluar dari atribut src
+// dan menjalankan skrip di browser orang lain (mis. logo nakal dari satu klub terbuka di layar Super Admin).
+const okImg = (u) => typeof u === "string" && u.length < 3000000 && /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(u);
+const safeImg = (u) => (okImg(u) ? u : "");
 function getRealLogoUri() {
-  return window.__LOGO_DATA__ || localStorage.getItem(LOGO_KEY()) || "";
+  return safeImg(window.__LOGO_DATA__) || safeImg(localStorage.getItem(LOGO_KEY())) || "";
 }
 function getLogoUri() {
   return getRealLogoUri() || DEFAULT_LOGO;
@@ -59,7 +63,7 @@ function adoptLogo(u) {
     applyLogoAll();
     return true;
   }
-  if (typeof u !== "string" || u.indexOf("data:image/") !== 0 || u === cur) return false;
+  if (!okImg(u) || u === cur) return false;
   try {
     localStorage.setItem(LOGO_KEY(), u);
   } catch (e) {}
@@ -374,6 +378,44 @@ let LIBUR_SKIP = null;
 const liburSkipFor = (list) => {
   const L = liburOf(list);
   return L.length ? (c, d) => !!liburOn(L, [(c && c.unit) || "Utama"], d) : null;
+};
+// ===== Iuran saat cuti / libur =====
+// Aturan per klub (Iuran > Aturan iuran, disimpan di settings/iuran):
+//  - "separuh" (bawaan): bulan bebas iuran bila dicentang di pengumuman libur, atau cuti menutup minimal separuh bulan.
+//  - "prorata": iuran dipotong sebanding jumlah hari cuti + hari libur (hanya bulan yang dicentang di pengumuman libur),
+//    dibulatkan ke Rp 1.000 terdekat. Seluruh bulan cuti/libur = bebas iuran.
+const daysInM = (m) => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
+const feeOffDays = (list, s, m) => {
+  const days = daysInM(m),
+    a = m + "-01",
+    b = m + "-" + String(days).padStart(2, "0"),
+    cuti = new Set(),
+    lib = new Set();
+  const add = (set, x, y) => {
+    x = x > a ? x : a;
+    y = y < b ? y : b;
+    for (let d = +x.slice(8, 10); x <= y && d <= +y.slice(8, 10); d++) set.add(d);
+  };
+  cutiRanges(s).forEach((r) => add(cuti, r.dari, r.sampai));
+  liburOf(list).forEach((u) => {
+    if (Array.isArray(u.bebasIuran) && u.bebasIuran.indexOf(m) >= 0 && (!u.unit || unitEq(u.unit, (s && s.unit) || "Utama")))
+      add(lib, u.liburDari, u.liburSampai);
+  });
+  const off = new Set([...cuti, ...lib]).size;
+  return { days, off, cuti: cuti.size, libur: lib.size };
+};
+// {amt: yang ditagih, full: tarif penuh, off: hari dipotong, days, why: "" | "libur" | "cuti" (bebas penuh) | "prorata" (sebagian)}
+const iuranBulan = (list, s, m, fee, mode) => {
+  const full = Math.max(0, Number(fee) || 0);
+  if (mode === "prorata") {
+    const o = feeOffDays(list, s, m);
+    if (!o.off) return { amt: full, full, off: 0, days: o.days, why: "" };
+    if (o.off >= o.days) return { amt: 0, full, off: o.off, days: o.days, why: o.cuti ? "cuti" : "libur" };
+    const amt = full ? Math.max(1000, Math.round((full * (o.days - o.off)) / o.days / 1000) * 1000) : 0;
+    return { amt: Math.min(full, amt), full, off: o.off, days: o.days, why: "prorata" };
+  }
+  const why = bebasIuran(list, s && s.unit, m) ? "libur" : cutiMonth(s, m) ? "cuti" : "";
+  return { amt: why ? 0 : full, full, off: 0, days: daysInM(m), why };
 };
 // ==LIBUR-END==
 // Riwayat kenaikan sabuk (dicatat sejak fitur ini ada): [{bi, t:"YYYY-MM-DD"}]
@@ -1708,7 +1750,7 @@ function payUi(root, clubId, opts) {
       <div style="font-size:30px;font-weight:800;letter-spacing:.3px;margin:6px 0 2px">${rp(total)}</div>
       <div style="margin-bottom:12px">${copyBtn(String(total), T("Salin nominal", "Copy amount"))}</div>
       ${b.number ? `<div class="row" style="flex-wrap:wrap;gap:10px"><div><b>${esc(b.bank || "Bank")}</b> · <span style="font-size:18px;font-weight:700">${esc(b.number)}</span><br><span class="mu">a.n. ${esc(b.holder || "-")}</span></div>${copyBtn(b.number, T("Salin no. rekening", "Copy account no."))}</div>` : ""}
-      ${m.qrisImage ? `<div style="text-align:center;margin:12px 0"><img src="${m.qrisImage}" alt="QRIS" style="max-width:280px;width:100%;border:1px solid var(--ln);border-radius:10px;background:#fff;padding:8px"><div class="mu" style="font-size:12.5px">${T("Scan dengan aplikasi bank / e-wallet apa pun", "Scan with any banking / e-wallet app")}</div></div>` : ""}
+      ${m.qrisImage ? `<div style="text-align:center;margin:12px 0"><img src="${esc(safeImg(m.qrisImage))}" alt="QRIS" style="max-width:280px;width:100%;border:1px solid var(--ln);border-radius:10px;background:#fff;padding:8px"><div class="mu" style="font-size:12.5px">${T("Scan dengan aplikasi bank / e-wallet apa pun", "Scan with any banking / e-wallet app")}</div></div>` : ""}
       ${
         iv.claimed
           ? `<p style="margin:12px 0 0"><span class="pill leave">⏳ ${T("Menunggu konfirmasi pengelola", "Waiting for confirmation")}</span><br><span class="mu" style="font-size:13px">${T("Masa aktif otomatis diperpanjang setelah pembayaran dikonfirmasi.", "Your subscription is extended once the payment is confirmed.")}</span></p>`
@@ -1732,7 +1774,7 @@ function payUi(root, clubId, opts) {
       : `<span class="pill ok">${T("Aktif s/d ", "Active until ")}${esc(c.expiresAt || "∞")}</span>`;
     const pl = I.plans.find((p) => p.id === S.plan);
     let h = `<div style="max-width:620px;margin:0 auto">`;
-    h += `<div class="sec" style="display:flex;gap:12px;align-items:center;margin-bottom:16px">${c.logo ? `<img src="${c.logo}" alt="" style="width:52px;height:52px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px">` : ""}<div><h2 style="margin:0">💳 ${T("Langganan", "Subscription")} · ${esc(c.name)}</h2><div style="margin-top:4px">${badge} ${c.plan ? `<span class="pill">${esc(c.plan)}</span>` : ""}${I.limits ? ` <span class="pill">👥 ${I.usage ? I.usage.students : 0}/${I.limits.maxStudents || "∞"} ${T("murid", "students")}</span> <span class="pill">🏢 ${I.usage ? I.usage.units : 0}/${I.limits.maxUnits || "∞"} ${T("unit", "units")}</span>${I.limits.ai ? ` <span class="pill ok">🎥 AI</span>` : ""}` : ""}</div></div></div>`;
+    h += `<div class="sec" style="display:flex;gap:12px;align-items:center;margin-bottom:16px">${safeImg(c.logo) ? `<img src="${esc(c.logo)}" alt="" style="width:52px;height:52px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px">` : ""}<div><h2 style="margin:0">💳 ${T("Langganan", "Subscription")} · ${esc(c.name)}</h2><div style="margin-top:4px">${badge} ${c.plan ? `<span class="pill">${esc(c.plan)}</span>` : ""}${I.limits ? ` <span class="pill">👥 ${I.usage ? I.usage.students : 0}/${I.limits.maxStudents || "∞"} ${T("murid", "students")}</span> <span class="pill">🏢 ${I.usage ? I.usage.units : 0}/${I.limits.maxUnits || "∞"} ${T("unit", "units")}</span>${I.limits.ai ? ` <span class="pill ok">🎥 AI</span>` : ""}` : ""}</div></div></div>`;
     if (S.paid)
       h += `<div class="sec" style="border-top:4px solid var(--ok)"><h2>✅ ${T("Pembayaran diterima!", "Payment received!")}</h2><p style="margin:0 0 6px">${T("Terima kasih. Masa aktif Dojang HQ kini sampai", "Thank you. Your Dojang HQ is now active until")} <b>${esc(c.expiresAt)}</b>.</p><a class="btn" href="/?club=${encodeURIComponent(c.id)}">🚪 ${T("Masuk ke aplikasi", "Open the app")}</a></div>`;
     else if (S.checking)

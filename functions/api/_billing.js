@@ -4,6 +4,8 @@
 //   invoices              : tagihan (id "INV-<klub>-<waktu>"), status pending | paid | rejected
 // Pembayaran saat ini lewat transfer bank / QRIS statis yang DIVERIFIKASI MANUAL oleh Super Admin (tanpa payment gateway).
 
+import { safeImg } from "./_auth.js";
+
 const enc = new TextEncoder();
 export const wibToday = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 export const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
@@ -46,7 +48,7 @@ export async function loadSettings(env) {
     plans,
     discounts: { ...d.discounts, ...((s && s.discounts) || {}) },
     bank: { ...d.bank, ...((s && s.bank) || {}) },
-    qrisImage: s && typeof s.qrisImage === "string" ? s.qrisImage : "",
+    qrisImage: safeImg(s && s.qrisImage, 600000),
     contactWa: clip(s && s.contactWa, 20)
   };
 }
