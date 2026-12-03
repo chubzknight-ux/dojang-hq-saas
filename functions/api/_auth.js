@@ -206,7 +206,7 @@ export const logicalId = (coll, id) => {
   return NS.has(coll) && s.includes("@") ? s.slice(s.indexOf("@") + 1) : s;
 };
 // Koleksi yang tidak boleh diubah lewat API umum (punya jalur khusus dan berisi kata sandi / catatan internal)
-export const PROTECTED = new Set(["staff", "staff_rl", "clubs", "audit_log", "champion", "champion_foto", "champion_pr", "invoices", "billing_settings", "ai_usage", "techlog", "pose_cfg"]);
+export const PROTECTED = new Set(["staff", "staff_rl", "clubs", "audit_log", "champion", "champion_foto", "champion_pr", "jurus", "invoices", "billing_settings", "ai_usage", "techlog", "pose_cfg"]);
 
 // Koleksi data klub yang boleh ditulis lewat API umum /api/docs (sama dengan yang dipakai aplikasi admin).
 // Nama koleksi lain ditolak, supaya API tidak bisa dipakai sebagai tempat simpan data sembarang.

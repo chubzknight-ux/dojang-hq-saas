@@ -1,12 +1,12 @@
 // Dojang HQ service worker
 // - Halaman (index.html): ambil dari jaringan dulu; bila sinyal lambat (>3,5 dtk) atau offline, pakai salinan tersimpan.
 //   Semua tautan (?portal=..., ?pelatih=1, dst.) memakai SATU salinan index.html, jadi cache tidak membengkak.
-// - Champion (/champion) punya salinan sendiri.
+// - Champion (/champion) dan Tebak Jurus (/jurus) punya salinan sendiri.
 // - Kode aplikasi (/js/, /css/): ambil dari jaringan dulu (selalu versi terbaru), salinan disimpan per nama file
 //   (tanpa ?v=) supaya tetap jalan saat offline dan cache tidak menumpuk versi lama.
 // - Ikon & font: dari cache dulu (jarang berubah), diperbarui diam-diam di belakang.
 // - /api/ tidak pernah di-cache (data selalu langsung dari server).
-const CACHE = "dojang-v18";
+const CACHE = "dojang-v19";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/css/app.css", "/js/app-core.js", "/js/app-admin.js", "/js/tanya.js"];
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
@@ -61,6 +61,10 @@ self.addEventListener("fetch", e => {
     }
     if (u.pathname === "/champion" || u.pathname === "/champion.html") {
       e.respondWith(pageFirst(req, "/champion"));
+      return;
+    }
+    if (u.pathname === "/jurus" || u.pathname === "/jurus.html") {
+      e.respondWith(pageFirst(req, "/jurus"));
       return;
     }
     if (req.mode === "navigate" || u.pathname === "/" || u.pathname === "/index.html") {

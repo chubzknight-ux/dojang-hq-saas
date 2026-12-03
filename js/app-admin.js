@@ -1235,10 +1235,10 @@ function buildNav() {
     `<div class="unit-sw"><label>${T("Pilih Unit Dojang", "Select Dojang Unit")}</label><select id="unitSel" aria-label="${T("Pilih Unit Dojang", "Select Dojang Unit")}"></select></div>` +
     (() => {
       const nvm = new Map(NV),
-        ok = (k) => k === "champ" || (nvm.has(k) && (ROLE === "owner" || STAFF_VIEWS.includes(k)));
+        ok = (k) => k === "champ" || k === "jurus" || (nvm.has(k) && (ROLE === "owner" || STAFF_VIEWS.includes(k)));
       const NG = [
         ["daily", T("Harian", "Daily"), ["dash", "abs", "tc", "pen", "mur"]],
-        ["prog", T("Progres murid", "Student progress"), ["lap", "uji", "ana", "champ"]],
+        ["prog", T("Progres murid", "Student progress"), ["lap", "uji", "ana", "champ", "jurus"]],
         ["fin", T("Keuangan", "Finance"), ["iur", "rkp"]],
         ["club", T("Klub", "Club"), ["jad", "pel", "umum"]],
         ["sys", T("Sistem", "System"), ["dat", "lgn", "pan"]],
@@ -1249,7 +1249,9 @@ function buildNav() {
           ? `<div class="nav-grp nav-grp-${gk}" aria-hidden="true">${gl}</div>` +
               its
                 .map((k) =>
-                  k === "champ"
+                  k === "jurus"
+                    ? `<button type="button" data-jurus="1">${ikon("jurus")}<span>Tebak Jurus</span></button>`
+                    : k === "champ"
                     ? `<button type="button" data-champ="1">${ikon("champ")}<span>Champion (PR)</span></button>`
                     : `<button data-v="${k}">${ikon(k)}<span>${nvm.get(k)}</span></button>`,
                 )
