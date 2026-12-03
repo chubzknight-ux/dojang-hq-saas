@@ -1,6 +1,6 @@
 import { J, clubRows, authenticate } from "./_auth.js";
 import { clubInfo, hitLimit, ageOf, wibToday } from "./staff.js";
-import { liburOf, bebasIuran, attSessions, unitsOf } from "./_libur.js";
+import { liburOf, bebasIuran, attSessions, unitsOf, cutiMonth } from "./_libur.js";
 
 // ===== Pengaman Portal Orang Tua =====
 // Orang tua membuka tautan lalu mengetik NAMA ANAK sekali per perangkat. Server lalu memberi token bertanda tangan
@@ -161,7 +161,7 @@ export async function onRequestGet({ request, env }) {
   const bebasM = new Set();
   liburOf(pengumuman).forEach(u => (Array.isArray(u.bebasIuran) ? u.bebasIuran : []).forEach(m => { const ym = String(m || "").slice(0, 7); if (/^\d{4}-\d{2}$/.test(ym) && bebasIuran(pengumuman, st.unit, ym)) bebasM.add(ym); }));
   bebasM.forEach(ym => { if (!payMap.has(ym)) payMap.set(ym, false); });
-  const normalizedPayments = [...payMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, lunas]) => ({ id: ym, month: ym, lunas, ...(!lunas && bebasM.has(ym) ? { libur: true } : {}) }));
+  const normalizedPayments = [...payMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, lunas]) => ({ id: ym, month: ym, lunas, ...(!lunas && bebasM.has(ym) ? { libur: true } : {}), ...(!lunas && /^\d{4}-\d{2}$/.test(ym) && cutiMonth(st, ym) ? { cuti: true } : {}) }));
 
   const fk = fKey(st);
   const siblings = fk
@@ -169,7 +169,7 @@ export async function onRequestGet({ request, env }) {
     : [];
 
   // hanya data yang ditampilkan di portal orang tua (tanpa nomor WA & data internal lain)
-  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "cutiSampai", "sejak", "sk", "siap", "pct", "note", "sabukHist"];
+  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "cutiSampai", "cutiHist", "sejak", "sk", "siap", "pct", "note", "sabukHist"];
   const student = {};
   for (const k of SHOW) if (st[k] !== undefined) student[k] = st[k];
   if (st.lahir) student.a = ageOf(st.lahir, st.a);      // usia ikut bertambah tiap tahun (tanggal lahir sendiri tidak dikirim)

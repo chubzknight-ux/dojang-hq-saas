@@ -1,6 +1,7 @@
 import { J, authenticate, getDoc, putDoc, delDoc, PROTECTED, hashPin } from "../../_auth.js";
 import { audit } from "../../staff.js";
-import { planOfClub, usageOf } from "../../_billing.js";
+import { planOfClub, usageOf, wibToday } from "../../_billing.js";
+import { withCutiHist } from "../../_libur.js";
 
 const valid = p => /^[a-z_]{1,30}$/.test(p.coll) && /^[A-Za-z0-9_-]{1,120}$/.test(p.id);
 const readBody = async request => {
@@ -63,7 +64,7 @@ export async function onRequestPut({ params, env, request }) {
   if (!valid(params)) return J({ error: "bad id" }, 400);
   if (blocked(params, auth)) return J({ error: "forbidden" }, 403);
 
-  const b = await readBody(request);
+  let b = await readBody(request);
   if (!b) return J({ error: "bad body" }, 400);
   if (tooBig(b)) return J({ error: "too large" }, 413);
 
@@ -87,6 +88,7 @@ export async function onRequestPut({ params, env, request }) {
     if (lim) return J({ error: lim, upgrade: true }, 402);
   }
 
+  if (params.coll === "students") b = withCutiHist(existing && existing.data, b, wibToday());
   if (!(await putDoc(env, auth.clubId, params.coll, params.id, b))) return J({ error: "forbidden cross-tenant" }, 403);
   await log(env, auth, "data_simpan", params.coll, params.id, b);
   return J({ ok: true });
@@ -123,7 +125,8 @@ export async function onRequestPatch({ params, env, request }) {
   const mergeIds = new URL(request.url).searchParams.get("merge") === "ids";
   if (mergeIds && (!b.ids || typeof b.ids !== "object" || Array.isArray(b.ids))) return J({ error: "bad ids" }, 400);
   const old = cur ? cur.data : {};
-  const merged = mergeIds ? { ...old, ...b, ids: { ...(old.ids && typeof old.ids === "object" ? old.ids : {}), ...b.ids } } : { ...old, ...b };
+  let merged = mergeIds ? { ...old, ...b, ids: { ...(old.ids && typeof old.ids === "object" ? old.ids : {}), ...b.ids } } : { ...old, ...b };
+  if (params.coll === "students") merged = withCutiHist(cur && cur.data, merged, wibToday());
   // PATCH juga bisa membuat data baru atau mengaktifkan lagi murid cuti, jadi ikut dicek batas paketnya
   if (needsPlanCheck(auth, params.coll, cur, merged)) {
     const lim = await planLimit(env, auth, params.coll, merged);

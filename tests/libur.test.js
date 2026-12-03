@@ -18,7 +18,7 @@ const block = (a, b) => {
 function client() {
   const code = block("==LIBUR-START==", "==LIBUR-END==") + "\n" +
     block("==CLSNEXT-START==", "==CLSNEXT-END==") + "\n" + block("==ATTCALC-START==", "==ATTCALC-END==") +
-    "\n;({ liburOn, bebasIuran, monthsIn, liburSkipFor, clsNext, attCalc, setSkip: (f) => (LIBUR_SKIP = f) })";
+    "\n;({ liburOn, bebasIuran, monthsIn, liburSkipFor, clsNext, attCalc, cutiMonth, inCuti, setSkip: (f) => (LIBUR_SKIP = f) })";
   const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x) });
   return vm.runInContext(code, ctx);
 }
@@ -148,4 +148,43 @@ test("pelatih: data libur ikut terkirim (juga libur yang sudah lewat) untuk hitu
   const old = p.find((x) => x.id === "old" || x.judul === "Libur lalu");
   assert.ok(old && old.libur && old.liburDari === minus(25), "libur lalu terkirim dengan tanggalnya");
   assert.ok(!p.some((x) => x.judul === "Info lama"), "pengumuman biasa yang sudah lewat tetap tidak dikirim");
+});
+
+test("klien: masa cuti (riwayat & sekarang) tidak dihitung bolos dan tidak ditagih", () => {
+  const c = client();
+  const s = { id: "a", unit: "A", cutiHist: [{ dari: "2026-11-05", sampai: "2026-11-30" }] };
+  assert.equal(c.cutiMonth(s, "2026-11"), true, "26 dari 30 hari cuti");
+  assert.equal(c.cutiMonth(s, "2026-12"), false);
+  assert.equal(c.cutiMonth({ id: "b", cutiHist: [{ dari: "2026-11-25", sampai: "2026-12-02" }] }, "2026-11"), false, "cuti 6 hari: tetap ditagih");
+  assert.equal(c.cutiMonth({ id: "b", cuti: true, cutiTgl: "2026-12-10" }, "2026-12"), true, "cuti berjalan sejak 10 Des");
+  assert.equal(c.inCuti({ id: "b", cutiHist: [{ dari: "bad", sampai: "2026-12-02" }] }, "2026-11-30"), false, "data rusak diabaikan");
+  const A = [
+    { id: "2026-11-02", ids: { a: true, x: true } },
+    { id: "2026-11-09", ids: { x: true } }, // a cuti: tidak dihitung
+    { id: "2026-12-07", ids: { x: true } }
+  ];
+  const r = c.attCalc([s, { id: "x", unit: "A" }], A, []);
+  assert.deepEqual({ ...r.get("a") }, { h: 1, n: 2, pct: 50 }, "sesi: 02 Nov (hadir) dan 07 Des (bolos)");
+});
+
+test("server: murid cuti diaktifkan lagi tercatat riwayat cutinya; bulan cuti tidak ditagih", opt, async () => {
+  const { call, login, dbRow } = await world();
+  const G = await login("garuda", "pin-garuda-1", "1.1.1.1");
+  const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+  const minus = (n) => new Date(Date.parse(today + "T00:00:00Z") - n * 864e5).toISOString().slice(0, 10);
+  await call("PUT", "/api/docs/students/s1", { headers: G, body: { n: "Andi", unit: "A", cuti: true, cutiTgl: minus(40) } });
+  assert.equal((await call("PATCH", "/api/docs/students/s1", { headers: G, body: { cuti: false, cutiTgl: "", cutiKet: "" } })).status, 200);
+  assert.deepEqual(dbRow("students", "s1").cutiHist, [{ dari: minus(40), sampai: minus(1) }]);
+  // cuti lagi lalu aktif lagi lewat PUT (form lengkap): riwayat lama tetap, yang baru ditambahkan
+  await call("PATCH", "/api/docs/students/s1", { headers: G, body: { cuti: true, cutiTgl: minus(5) } });
+  await call("PUT", "/api/docs/students/s1", { headers: G, body: { n: "Andi", unit: "A", cuti: false } });
+  assert.deepEqual(dbRow("students", "s1").cutiHist, [{ dari: minus(40), sampai: minus(1) }, { dari: minus(5), sampai: minus(1) }]);
+  // cuti dan aktif di hari yang sama: tidak ada periode
+  await call("PUT", "/api/docs/students/s2", { headers: G, body: { n: "Bima", cuti: true, cutiTgl: today } });
+  await call("PATCH", "/api/docs/students/s2", { headers: G, body: { cuti: false } });
+  assert.equal(dbRow("students", "s2").cutiHist, undefined);
+
+  const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
+  const raw = { data: { students: [{ id: "a", n: "A", unit: "A", sejak: "2026-09-01", cutiHist: [{ dari: "2026-10-03", sampai: "2026-11-30" }] }], attendance: [], payments: [{ id: "2026-10", ids: {} }, { id: "2026-11", ids: {} }, { id: "2026-12", ids: {} }], pengumuman: [] } };
+  assert.deepEqual(chat.clubFacts("admin", raw, "2026-12-03").list[0].owed, ["2026-12"], "Okt & Nov cuti: tidak ditagih");
 });

@@ -319,16 +319,38 @@ const umBanner = (list, endBtn) =>
 const isYmd = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
 const liburOf = (list) =>
   (Array.isArray(list) ? list : []).filter((u) => u && u.libur && isYmd(u.liburDari) && isYmd(u.liburSampai));
+// nama unit dibandingkan tanpa beda huruf besar/kecil dan spasi di tepi (sama dengan server)
+const unitEq = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
 // libur yang berlaku pada tanggal d untuk salah satu unit di units (null = unit mana pun)
 const liburOn = (list, units, d) =>
   liburOf(list).find(
-    (u) => u.liburDari <= d && u.liburSampai >= d && (!u.unit || units == null || units.indexOf(u.unit) >= 0),
+    (u) => u.liburDari <= d && u.liburSampai >= d && (!u.unit || units == null || units.some((x) => unitEq(x, u.unit))),
   ) || null;
 // bulan m (YYYY-MM) dibebaskan dari iuran untuk murid dengan unit utama `unit`
 const bebasIuran = (list, unit, m) =>
   liburOf(list).some(
-    (u) => Array.isArray(u.bebasIuran) && u.bebasIuran.indexOf(m) >= 0 && (!u.unit || u.unit === (unit || "Utama")),
+    (u) => Array.isArray(u.bebasIuran) && u.bebasIuran.indexOf(m) >= 0 && (!u.unit || unitEq(u.unit, unit || "Utama")),
   );
+// Periode cuti murid: riwayat cuti yang sudah selesai (cutiHist, dicatat server saat murid diaktifkan lagi)
+// ditambah cuti yang sedang berjalan. Selama cuti murid tidak dihitung bolos dan tidak ditagih.
+const cutiRanges = (s) => [
+  ...(Array.isArray(s && s.cutiHist) ? s.cutiHist : []).filter((r) => r && isYmd(r.dari) && isYmd(r.sampai)),
+  ...(s && s.cuti && isYmd(s.cutiTgl) ? [{ dari: s.cutiTgl, sampai: "9999-12-31" }] : []),
+];
+const inCuti = (s, d) => cutiRanges(s).some((r) => r.dari <= d && d <= r.sampai);
+// bulan m bebas iuran karena cuti: cuti menutup minimal separuh hari bulan itu
+const cutiMonth = (s, m) => {
+  const days = new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate(),
+    a = m + "-01",
+    b = m + "-" + String(days).padStart(2, "0");
+  let n = 0;
+  cutiRanges(s).forEach((r) => {
+    const x = r.dari > a ? r.dari : a,
+      y = r.sampai < b ? r.sampai : b;
+    if (x <= y) n += Math.round((Date.parse(y) - Date.parse(x)) / 864e5) + 1;
+  });
+  return n * 2 >= days;
+};
 // bulan-bulan yang tersentuh rentang tanggal [a, b]: [{m:"YYYY-MM", full: seluruh bulan libur}]
 const monthsIn = (a, b) => {
   const out = [];
