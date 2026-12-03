@@ -133,7 +133,11 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const $=i=>document.getElementById(i);
 const raw=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
 const keep=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-let TOKEN='',CLUB={},KIDS=[],KID=null,geup=10,timer=null,seen={};
+let TOKEN='',CLUB={},KIDS=[],KID=null,geup=10,timer=null,seen={},DEMO=false;
+// skor yang gagal terkirim (sinyal putus) disimpan di HP dan dikirim ulang saat halaman dibuka lagi
+const PKEY='jurus_pending';
+const pending=()=>{try{const a=JSON.parse(raw(PKEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}};
+const setPending=a=>keep(PKEY,JSON.stringify(a.slice(-20)));
 
 const header=sub=>`<header>${CLUB.logo?`<img src="${esc(CLUB.logo)}" alt="">`:''}<div><h1>🥋 Tebak Jurus</h1><div class="mu">${esc(sub||CLUB.name||'')}</div></div></header>`;
 function stop(msg,href,label){app.innerHTML=header()+`<p>${esc(msg)}</p><a class="btn go" href="${esc(href)}">${esc(label)}</a>`}
@@ -151,7 +155,8 @@ async function bootKid(){
   if(!tok&&!qs.get('id')){const first=Object.entries(map)[0];if(first){id=first[0];tok=first[1]}}
   const portal=qs.get('id')?'/?portal='+encodeURIComponent(qs.get('id')):'/';
   const needPortal=()=>stop('Buka dulu Portal Orang Tua (link dari pelatih), ketik nama anak, lalu tekan Tebak Jurus.',portal,'Buka Portal Orang Tua');
-  if(!tok)return needPortal();
+  if(qs.get('coba'))return demo();
+  if(!tok)return staffHeaders()?staffNote():needPortal();
   TOKEN=tok;
   try{
     const j=await api('?mode=kid',{headers:{'X-Portal-Token':tok}});
@@ -162,6 +167,26 @@ async function bootKid(){
   }
   setKid(KIDS.find(k=>String(k.id).toLowerCase()===id)||KIDS[0]);
   home();
+  flushPending();
+}
+// admin / pelatih membuka kuis dari portal (tanpa token anak): beri jalan ke log dan mode coba
+function staffNote(){
+  app.innerHTML=header('Mode admin / pelatih')+`<p>Browser ini sedang masuk sebagai admin atau pelatih. Skor hanya dicatat bila anak main dari Portal Orang Tua di HP orang tua.</p>
+  <a class="btn go" href="/jurus?pelatih=1">📋 Lihat siapa yang sudah main</a><a class="btn ghost" href="/jurus?coba=1">Coba kuisnya (skor tidak dicatat)</a>`;
+}
+function demo(){
+  DEMO=true;KIDS=[{id:'',n:'Mode coba',geup:0}];KID=KIDS[0];geup=10;seen={};
+  home();
+}
+async function flushPending(){
+  const left=[];
+  for(const p of pending()){
+    // token lama bisa sudah kedaluwarsa: pakai token yang baru dipakai bila anaknya sama
+    const tok=KIDS.some(k=>String(k.id).toLowerCase()===String(p.rec.sid).toLowerCase())?TOKEN:p.tok;
+    try{await api('',{method:'POST',headers:{'content-type':'application/json','X-Portal-Token':tok},body:JSON.stringify(p.rec)})}
+    catch(e){if(!e.status||e.status>=500||e.status===429)left.push(p)}
+  }
+  setPending(left);
 }
 function setKid(k){KID=k;geup=k.geup;seen={};keep('jurus_last',String(k.id).toLowerCase())}
 
@@ -169,15 +194,15 @@ function home(){
   clearInterval(timer);
   const chips=KIDS.length>1?`<div class="chips">${KIDS.map((k,i)=>`<button data-k="${i}" class="${k===KID?'go':'ghost'}">${esc(k.n)}</button>`).join('')}</div>`:'';
   const options=[10,9,8,7,6,5,4,3,2,1].map(g=>`<option value="${g}" ${g===geup?'selected':''}>Geup ${g} - ${B[g]}${g===KID.geup?' (materimu)':''}</option>`).join('');
-  app.innerHTML=header()+chips+`<p>Hai <b>${esc(KID.n)}</b>! Jawab 15 soal dalam 90 detik.</p>
-  <select id="g" aria-label="Pilih geup">${options}</select><button class="go" id="go">MULAI</button>
+  app.innerHTML=header()+chips+(DEMO?`<p><b>Mode coba</b>: skor tidak dicatat dan tidak masuk peringkat.</p>`:`<p>Hai <b>${esc(KID.n)}</b>! Jawab 15 soal dalam 90 detik.</p>`)+`
+  <select id="g" aria-label="Pilih geup">${options}</select><button class="go" id="go">MULAI</button>`+(DEMO?`<a class="btn ghost" href="/jurus?pelatih=1">📋 Log Tebak Jurus</a>`:`
   <h3>🏆 Peringkat Geup ${geup} - ${B[geup]}</h3><div class="card" id="top"><div class="row mu">Memuat…</div></div>
   <p class="mu">Nama dan skor dicatat untuk pelatih. Di peringkat hanya tampil nama depan dan inisial.</p>
-  <a class="btn ghost" href="/?portal=${encodeURIComponent(KID.id)}">← Portal Orang Tua</a>`;
+  <a class="btn ghost" href="/?portal=${encodeURIComponent(KID.id)}">← Portal Orang Tua</a>`);
   app.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{setKid(KIDS[+b.dataset.k]);home()});
   $('g').onchange=e=>{geup=+e.target.value;home()};
   $('go').onclick=start;
-  loadTop();
+  if(!DEMO)loadTop();
 }
 async function loadTop(){
   const box=$('top');
@@ -190,7 +215,8 @@ async function loadTop(){
 function start(){
   const deck=pick(geup,seen);
   const game={deck,no:0,score:0,end:Date.now()+90000,uid:Math.random().toString(36).slice(2,8)+Date.now().toString(36)};
-  app.innerHTML='<div class="bar"><span id="t">⏱ 90</span><span id="c"></span><span id="s">⭐ 0</span></div><div id="q"></div>';
+  app.innerHTML='<div class="bar"><span id="t">⏱ 90</span><span id="c"></span><span id="s">⭐ 0</span></div><div id="q"></div><button class="ghost" id="quit">✕ Berhenti (skor tidak dicatat)</button>';
+  $('quit').onclick=()=>{game.over=true;home()};
   timer=setInterval(()=>{
     const left=Math.max(0,Math.ceil((game.end-Date.now())/1000));
     $('t').textContent='⏱ '+left;
@@ -224,8 +250,9 @@ function finish(game){
   if(game.over)return;game.over=true;
   clearInterval(timer);
   app.innerHTML=header()+`<h2>${esc(KID.n)}<br>${game.score} poin</h2><p class="mu" id="stat"></p>
-  <button class="go" id="again">Main lagi</button><button id="share">📤 Bagikan skor</button>`;
+  <button class="go" id="again">Main lagi</button>${DEMO?'':'<button id="share">📤 Bagikan skor</button>'}`;
   $('again').onclick=home;
+  if(DEMO){$('stat').textContent='Mode coba: skor tidak dicatat.';return}
   $('share').onclick=()=>{
     const t=`🥋 Aku dapat ${game.score} poin di Tebak Jurus (Geup ${geup} - ${B[geup]}). Bisa ngalahin?`;
     if(navigator.share)navigator.share({text:t}).catch(()=>{});
@@ -237,9 +264,13 @@ async function save(rec,el){
   el.textContent='Menyimpan skor…';
   try{
     await api('',{method:'POST',headers:{'content-type':'application/json','X-Portal-Token':TOKEN},body:JSON.stringify(rec)});
+    setPending(pending().filter(p=>p.rec.uid!==rec.uid));
     el.textContent='✅ Skor tersimpan';
   }catch(e){
-    el.innerHTML=`⚠️ ${esc(e.status?e.message:'Skor belum tersimpan, cek internet.')} <button class="ghost" id="retry">Kirim ulang</button>`;
+    // sinyal putus / server sibuk: simpan di HP, dikirim otomatis saat Tebak Jurus dibuka lagi
+    const later=!e.status||e.status>=500||e.status===429;
+    if(later&&!pending().some(p=>p.rec.uid===rec.uid))setPending([...pending(),{tok:TOKEN,rec}]);
+    el.innerHTML=`⚠️ ${esc(e.status?e.message:'Skor belum terkirim, cek internet.')}${later?' Skor disimpan di HP ini dan dikirim otomatis nanti.':''} <button class="ghost" id="retry">Kirim ulang</button>`;
     el.querySelector('button').onclick=()=>save(rec,el);
   }
 }
@@ -261,15 +292,15 @@ async function bootStaff(){
   catch(e){return e.status===401||e.status===403?login(e.message):stop(e.message,location.href,'Coba lagi')}
   CLUB=j.club||{};
   const units=[...new Set([...j.log,...j.belum].map(x=>x.unit))].sort();
-  app.innerHTML=header()+`<select id="u" aria-label="Saring unit"><option value="">Semua unit</option>${units.map(u=>`<option>${esc(u)}</option>`).join('')}</select><div id="out"></div><a class="btn ghost" href="/">← Dojang HQ</a>`;
+  app.innerHTML=header()+`<select id="u" aria-label="Saring unit"><option value="">Semua unit</option>${units.map(u=>`<option>${esc(u)}</option>`).join('')}</select><div id="out"></div><a class="btn ghost" href="/jurus?coba=1">Coba kuisnya (skor tidak dicatat)</a><a class="btn ghost" href="/">← Dojang HQ</a>`;
   const when=ts=>new Date(ts).toLocaleString('id-ID',{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
   const draw=()=>{
     const u=$('u').value,log=j.log.filter(x=>!u||x.unit===u),belum=j.belum.filter(x=>!u||x.unit===u);
     $('out').innerHTML=`<h3>✅ ${new Set(log.map(x=>x.sid)).size} murid sudah main (${log.length} ronde)</h3>
-    <div class="card">${log.map(x=>`<div class="row"><span>${esc(x.n)}<br><span class="mu">${esc(when(x.ts))} · Geup ${x.geup} · ${esc(x.unit)}</span></span><b>${x.skor}</b></div>`).join('')||'<div class="row mu">Belum ada.</div>'}</div>
+    <div class="card">${log.slice(0,300).map(x=>`<div class="row"><span>${esc(x.n)}<br><span class="mu">${esc(when(x.ts))} · Geup ${x.geup} · ${esc(x.unit)}</span></span><b>${x.skor}</b></div>`).join('')||'<div class="row mu">Belum ada.</div>'}</div>
     <h3>⏳ ${belum.length} murid belum pernah main</h3>
     <div class="card">${belum.map(x=>`<div class="row"><span>${esc(x.n)}</span><span class="mu">${esc(x.unit)}</span></div>`).join('')||'<div class="row mu">Semua sudah main.</div>'}</div>
-    <p class="mu">Log disimpan 180 hari.</p>`;
+    <p class="mu">${log.length>300?'Tampil 300 ronde terbaru. ':''}Log disimpan 180 hari.</p>`;
   };
   $('u').onchange=draw;draw();
 }

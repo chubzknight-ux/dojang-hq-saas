@@ -69,3 +69,41 @@ test("API: simpan skor, peringkat, log, dan isolasi antar klub", { skip: !HAS_SQ
   const put = await w.call("PUT", "/api/docs/jurus/palsu", { headers: admin, body: { data: { skor: 150 } } });
   assert.ok(put.status >= 400);
 });
+
+test("API: peringkat seri diurutkan siapa yang LEBIH DULU mencapai skor itu; log memakai nama terbaru; cakupan pelatih", { skip: !HAS_SQLITE }, async () => {
+  const w = await world();
+  w.put("students", "a1", { clubId: "garuda", n: "Ani Lama", bi: 0, unit: "A" });
+  w.put("students", "b1", { clubId: "garuda", n: "Beni Wijaya", bi: 0, unit: "B" });
+  const kid = async (id, name) => ({ "X-Portal-Token": (await w.call("POST", "/api/portal", { body: { action: "verify", id, name, self: true } })).body.token });
+  const ani = await kid("a1", "Ani Lama"), beni = await kid("b1", "Beni Wijaya");
+  const send = (h, sid, skor, uid) => w.call("POST", "/api/jurus", { headers: h, body: { sid, geup: 10, skor, uid } });
+  const orig = Date.now;
+  let t = 1_800_000_000_000;
+  Date.now = () => t;
+  try {
+    await send(ani, "a1", 50, "ani00001"); t += 60e3;    // Ani main duluan, tapi skornya rendah
+    await send(beni, "b1", 150, "beni0001"); t += 60e3;  // Beni duluan mencapai 150
+    await send(ani, "a1", 150, "ani00002");
+  } finally { Date.now = orig; }
+  const top = await w.call("GET", "/api/jurus?mode=top&geup=10", { headers: ani });
+  assert.deepEqual(top.body.top.map(x => x.n), ["Beni W.", "Ani L."]);
+
+  // nama murid diganti admin: log pelatih ikut nama terbaru
+  w.put("students", "a1", { clubId: "garuda", n: "Ani Baru", bi: 0, unit: "A" });
+  const G = await w.login("garuda", "pin-garuda-1");
+  const log = await w.call("GET", "/api/jurus?mode=staff", { headers: G });
+  assert.ok(log.body.log.filter(x => x.sid === "a1").every(x => x.n === "Ani Baru"));
+
+  // pelatih unit B hanya melihat murid unit B
+  await w.call("POST", "/api/staff", { headers: G, body: { action: "save", username: "budi", name: "Budi", password: "rahasia123", units: ["B"] } });
+  const lg = await w.call("POST", "/api/staff", { body: { action: "login", club: "garuda", username: "budi", password: "rahasia123" } });
+  const cl = await w.call("GET", "/api/jurus?mode=staff", { headers: { "X-Dojang-Token": lg.body.token } });
+  assert.equal(cl.status, 200);
+  assert.deepEqual([...new Set(cl.body.log.map(x => x.sid))], ["b1"]);
+
+  // Super Admin yang sedang membuka klub garuda
+  const S = await w.login("superadmin", "super-test-2026-abc");
+  const sa = await w.call("GET", "/api/jurus?mode=staff", { headers: { ...S, "X-Target-Club": "garuda" } });
+  assert.equal(sa.status, 200);
+  assert.equal(sa.body.log.length, 3);
+});

@@ -58,12 +58,14 @@ async function staffCtx(env, request) {
   return { clubId: o.clubId, club: c.club, scope: null };
 }
 
-// 10 besar satu geup di satu klub: skor terbaik tiap murid yang masih terdaftar
+// 10 besar satu geup di satu klub: skor terbaik tiap murid yang masih terdaftar.
+// Skor sama: yang lebih dulu MENCAPAI skor itu di atas (bukan yang lebih dulu main).
 async function topOf(env, clubId, geup, students) {
   const rs = await env.DB.prepare(
-    "SELECT json_extract(data,'$.sid') AS sid, MAX(json_extract(data,'$.skor')) AS skor, MIN(json_extract(data,'$.ts')) AS ts " +
-    "FROM docs WHERE coll='jurus' AND json_extract(data,'$.clubId')=? AND json_extract(data,'$.geup')=? " +
-    "GROUP BY sid ORDER BY skor DESC, ts ASC"
+    "SELECT sid, skor, ts FROM (SELECT json_extract(data,'$.sid') AS sid, json_extract(data,'$.skor') AS skor, json_extract(data,'$.ts') AS ts, " +
+    "ROW_NUMBER() OVER (PARTITION BY json_extract(data,'$.sid') ORDER BY json_extract(data,'$.skor') DESC, json_extract(data,'$.ts') ASC) AS rn " +
+    "FROM docs WHERE coll='jurus' AND json_extract(data,'$.clubId')=? AND json_extract(data,'$.geup')=?) WHERE rn=1 " +
+    "ORDER BY skor DESC, ts ASC"
   ).bind(clubId, geup).all();
   return rs.results.filter(r => students.has(String(r.sid))).slice(0, 10)
     .map(r => ({ n: shortName(students.get(String(r.sid)).n), skor: r.skor }));
@@ -94,7 +96,9 @@ export async function onRequestGet({ request, env }) {
     const log = [];
     for (const r of rs.results) {
       let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
-      if (allow.has(String(d.sid))) log.push({ ts: d.ts, sid: d.sid, n: d.n, unit: d.unit, geup: d.geup, skor: d.skor });
+      // nama & unit terbaru dari data murid (nama bisa sudah diganti admin setelah anak main)
+      const st = students.get(String(d.sid));
+      if (allow.has(String(d.sid))) log.push({ ts: d.ts, sid: d.sid, n: st ? st.n : d.n, unit: st ? st.unit : d.unit, geup: d.geup, skor: d.skor });
     }
     const played = new Set(log.map(x => String(x.sid)));
     return ok({
