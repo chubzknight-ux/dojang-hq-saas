@@ -448,7 +448,9 @@ export async function onRequestPost({ request, env }) {
     const scope = await scopeOf(env, user);
     if (body.coll === "attendance" || body.coll === "tc_absen") {
       r = body.coll === "attendance" ? cleanAttendance(user, id, body.data, scope) : await cleanTcAbsen(env, user, id, body.data, scope);
-      if (r.clean && body.patch === true) {            // gabungkan hanya yang berubah, supaya tidak menimpa centang pelatih lain
+      // gabungkan hanya yang berubah, supaya tidak menimpa centang pelatih lain. Akun yang dibatasi unit SELALU digabung:
+      // tanpa itu, kiriman lengkap (aplikasi versi lama) menghapus centang murid unit lain pada tanggal yang sama.
+      if (r.clean && (body.patch === true || scope)) {
         const old = await getDoc(env, user.clubId, body.coll, id);
         if (old && old.foreign) return J({ error: "forbidden" }, 403);
         r.clean.ids = { ...((old && old.data.ids) || {}), ...r.clean.ids };

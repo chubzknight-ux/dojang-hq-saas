@@ -97,7 +97,11 @@ export async function onRequestPost({request,env}){
   const qid=clubId+"@"+day;
   const qrow=await env.DB.prepare("SELECT data FROM docs WHERE coll='ai_usage' AND id=?").bind(qid).first();
   const used=qrow?Number(JSON.parse(qrow.data).n)||0:0;
-  if(used>=limit)return J({error:"Batas analisa video hari ini sudah tercapai ("+limit+"x). Coba lagi besok."},429);
+  const LIMIT_MSG="Batas analisa video hari ini sudah tercapai ("+limit+"x). Coba lagi besok.";
+  if(used>=limit)return J({error:LIMIT_MSG},429);
+  // Kuota dipesan secara atomik sebelum memanggil AI (permintaan paralel tidak bisa melewati batas), dikembalikan bila gagal
+  const reserve=async()=>{const r=await env.DB.prepare("INSERT INTO docs(coll,id,data) VALUES('ai_usage',?1,json_object('n',1,'day',?2)) ON CONFLICT(coll,id) DO UPDATE SET data=json_set(docs.data,'$.n',coalesce(json_extract(docs.data,'$.n'),0)+1) WHERE coalesce(json_extract(docs.data,'$.n'),0) < ?3 RETURNING json_extract(data,'$.n') AS n").bind(qid,day,limit).first();return r?Number(r.n)||1:0;};
+  const refund=()=>env.DB.prepare("UPDATE docs SET data=json_set(data,'$.n',max(0,coalesce(json_extract(data,'$.n'),1)-1)) WHERE coll='ai_usage' AND id=?").bind(qid).run();
   if(Number(request.headers.get("content-length")||0)>8000000)return J({error:"Data terlalu besar"},413);
   const body=await request.json().catch(()=>null);
   if(!body||typeof body!=="object")return J({error:"bad body"},400);
@@ -143,12 +147,13 @@ Catatan: data ini estimasi dari pose tubuh; sebutkan keterbatasannya singkat. Ja
     const sys="Kamu wasit World Taekwondo dan pelatih Poomsae. Patuhi instruksi pengguna. Jangan mengidentifikasi orang atau mengomentari fisik. Bahasa ramah dan konstruktif, aman untuk anak.";
     const o={sys,max:3000,plain:true};
     const prov=env.ANALYZE_PROVIDER||(env.AI?"cf":env.ANTHROPIC_API_KEY?"claude":"gemini");
+    const n=await reserve();
+    if(!n)return J({error:LIMIT_MSG},429);
     const out=prov==="cf"?await viaCF(env,[],prompt,o):prov==="claude"?await viaClaude(env,[],prompt,o):await viaGemini(env,[],prompt,o);
-    if(out.err)return J({error:out.err},502);
+    if(out.err){await refund();return J({error:out.err},502);}
     const report=String(out.raw||"").trim().slice(0,8000);
-    if(!report)return J({error:"Hasil analisa kosong, coba ulangi"},502);
-    await env.DB.prepare("INSERT OR REPLACE INTO docs(coll,id,data) VALUES('ai_usage',?,?)").bind(qid,JSON.stringify({n:used+1,day})).run();
-    return J({ok:true,report,left:Math.max(0,limit-used-1)});
+    if(!report){await refund();return J({error:"Hasil analisa kosong, coba ulangi"},502);}
+    return J({ok:true,report,left:Math.max(0,limit-n)});
   }
   const frames=Array.isArray(body.frames)?body.frames:[];
   if(frames.length<4||frames.length>12||!frames.every(f=>typeof f==="string"&&f.length<900000&&/^[A-Za-z0-9+/=]+$/.test(f)))return J({error:"Gambar tidak valid (4-12 gambar)"},400);
@@ -158,13 +163,15 @@ Catatan: data ini estimasi dari pose tubuh; sebutkan keterbatasannya singkat. Ja
   const belt=String(st.belt||"").slice(0,40);
   const text=`${MODES[mode]}\nUsia murid: ${age?age+" tahun":"tidak diketahui"}. Sabuk: ${belt||"tidak diketahui"}.\nBerikut ${frames.length} gambar berurutan dari awal sampai akhir video. Tulis catatan dan saran dalam bahasa ${body.lang==="en"?"Inggris":"Indonesia"}.`;
   const prov=env.ANALYZE_PROVIDER||(env.AI?"cf":env.ANTHROPIC_API_KEY?"claude":"gemini");
+  const n=await reserve();
+  if(!n)return J({error:LIMIT_MSG},429);
   const out=prov==="cf"?await viaCF(env,frames,text):prov==="claude"?await viaClaude(env,frames,text):await viaGemini(env,frames,text);
-  if(out.err)return J({error:out.err},502);
-  const raw=out.raw;
+  if(out.err){await refund();return J({error:out.err},502);}
+  const raw=String(out.raw||"");
   const m=raw.match(/\{[\s\S]*\}/);
   let p=null;
   try{p=m?JSON.parse(m[0]):null;}catch(e){}
-  if(!p)return J({error:"Hasil analisa tidak terbaca, coba ulangi"},502);
+  if(!p){await refund();return J({error:"Hasil analisa tidak terbaca, coba ulangi"},502);}
   const sc=v=>{const n=Math.round(Number(v));return n>=1&&n<=5?n:null;};
   const result={
     poomsae:sc(p.poomsae),kyorugi:sc(p.kyorugi),kekuatan:sc(p.kekuatan),kelenturan:sc(p.kelenturan),disiplin:sc(p.disiplin),
@@ -172,6 +179,5 @@ Catatan: data ini estimasi dari pose tubuh; sebutkan keterbatasannya singkat. Ja
     saran:(Array.isArray(p.saran)?p.saran:[]).slice(0,3).map(x=>String(x).slice(0,200)),
     keyakinan:["rendah","sedang","tinggi"].includes(p.keyakinan)?p.keyakinan:"sedang"
   };
-  await env.DB.prepare("INSERT OR REPLACE INTO docs(coll,id,data) VALUES('ai_usage',?,?)").bind(qid,JSON.stringify({n:used+1,day})).run();
-  return J({ok:true,result,left:Math.max(0,limit-used-1)});
+  return J({ok:true,result,left:Math.max(0,limit-n)});
 }

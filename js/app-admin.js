@@ -389,7 +389,8 @@ async function __send(m, n, id, body) {
       localStorage.removeItem("dojang_atok");
       __atok = "";
     }
-    if (/PIN|Username|percobaan|langganan|dinonaktifkan|Sesi/i.test(dd.error || "")) {
+    // batas paket (murid/unit) bukan masalah login: cukup beri tahu, jangan kembali ke layar masuk
+    if (!dd.upgrade && /PIN|Username|percobaan|langganan|dinonaktifkan|Sesi/i.test(dd.error || "")) {
       gateErr = dd.error || "";
       showPin(true);
     } else toast(dd.error || T("Tidak diizinkan", "Not allowed"));
@@ -2660,7 +2661,7 @@ V.dash = () => {
     _cta = uAll.length
       ? `<button type="button" class="hero-cta" data-v="abs" data-ui="absToday" data-val="${_ncToday && nc.unit && curUnit !== nc.unit && getUnits().length > 1 ? esc(nc.unit) : ""}">✅ ${_ncToday ? T("Absen kelas ini", "Take attendance for this class") : T("Absen hari ini", "Today's attendance")}</button>`
       : "";
-  const hero = `<div class="hero"><div class="hl"><img class="hero-logo" src="${lu}" style="${lu ? "" : "display:none"}" alt="${CNE()}"><div><span>${T("Ringkasan dojang", "Dojang summary")} · ${esc(unitLabel())}</span><h1>${T("Selamat datang, " + esc(WHO || HEAD()), "Welcome, " + esc(WHO || HEAD()))}</h1><p>${CNE()} · ${curUnit === "all" ? getUnits().join(" & ") : esc(curUnit)}</p></div></div><div class="hr"><span>${T("Kelas berikutnya", "Next class")}</span><b>${nc ? clsWhen(nc) + "<br>" + esc(nc.j) : T("Belum ada<br>jadwal", "No schedule<br>yet")}</b><small>${nc ? esc(nc.l) + (nc.unit ? " (" + esc(nc.unit) + ")" : "") : T("Isi di menu Jadwal & Unit", "Add in Schedule & Units menu")}</small>${_cta}</div></div>`;
+  const hero = `<div class="hero"><div class="hl"><img class="hero-logo" src="${lu}" style="${lu ? "" : "display:none"}" alt="${CNE()}"><div><span>${T("Ringkasan dojang", "Dojang summary")} · ${esc(unitLabel())}</span><h1>${T("Selamat datang, " + esc(WHO || HEAD()), "Welcome, " + esc(WHO || HEAD()))}</h1><p>${CNE()} · ${curUnit === "all" ? getUnits().map(esc).join(" & ") : esc(curUnit)}</p></div></div><div class="hr"><span>${T("Kelas berikutnya", "Next class")}</span><b>${nc ? clsWhen(nc) + "<br>" + esc(nc.j) : T("Belum ada<br>jadwal", "No schedule<br>yet")}</b><small>${nc ? esc(nc.l) + (nc.unit ? " (" + esc(nc.unit) + ")" : "") : T("Isi di menu Jadwal & Unit", "Add in Schedule & Units menu")}</small>${_cta}</div></div>`;
   const _um = umBanner(umActive(Um, curUnit));
   if (!uAll.length) return need() + hero + _um + emp();
   return (

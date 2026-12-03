@@ -224,7 +224,8 @@ export function quickAnswer(role, raw, q, today) {
   if (role === "ortu") {
     const st = raw.student || {}, name = s(st.n, 60);
     if (is("bayar")) {
-      const un = (raw.payments || []).filter(p => !p.lunas).map(p => p.month).slice(-6);
+      if (st.cuti) return `${name} sedang cuti, jadi tidak ada iuran yang ditagih selama cuti. Hubungi admin dojang bila ada pertanyaan.`;
+      const un = unpaidMonths(raw, today);
       return un.length ? `Iuran ${name} yang belum tercatat lunas: ${un.join(", ")}. Bila sudah bayar, hubungi admin dojang.` : `Iuran ${name} sudah tercatat lunas. Terima kasih! 🙏`;
     }
     if (is("hadirku") || is("jarang")) {
@@ -247,6 +248,12 @@ export function quickAnswer(role, raw, q, today) {
   return null;
 }
 
+// Bulan iuran anak yang belum lunas: hanya sejak anak mulai berlatih, sampai bulan ini, maks. 6 bulan terakhir
+function unpaidMonths(raw, today) {
+  const st = raw.student || {}, start = ymOf(st.sejak) || "0000-00", ym = ymOf(today);
+  return (raw.payments || []).filter(p => !p.lunas && String(p.month) >= start && String(p.month) <= ym).map(p => String(p.month)).slice(-6);
+}
+
 export function portalContext(raw, today) {
   const st = raw.student || {}, club = raw.club || {};
   const L = [`Klub: ${s(club.name, 80)} · Kepala pelatih: ${s(club.headCoach, 60)}`];
@@ -259,8 +266,9 @@ export function portalContext(raw, today) {
   const hadir = att.filter(a => a.h).map(a => a.d).sort();
   const h30 = hadir.filter(x => x >= addDays(today, -30) && x <= today);
   L.push(`Kehadiran: ${h30.length}x dalam 30 hari terakhir, total ${hadir.length}x tercatat. Tanggal hadir terakhir: ${hadir.slice(-8).join(", ") || "-"}`);
-  const pays = (raw.payments || []).slice(-6).map(p => `${p.month} ${p.lunas ? "lunas" : "belum"}`);
-  if (pays.length) L.push("Iuran: " + pays.join(", "));
+  const start = ymOf(st.sejak) || "0000-00", ymNow = ymOf(today);
+  const pays = (raw.payments || []).filter(p => String(p.month) >= start && String(p.month) <= ymNow).slice(-6).map(p => `${p.month} ${p.lunas ? "lunas" : "belum"}`);
+  if (pays.length) L.push("Iuran" + (st.cuti ? " (anak sedang cuti, tidak ditagih selama cuti)" : "") + ": " + pays.join(", "));
   const evs = (raw.evaluations || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 3)
     .map(e => `${s(e.date, 10)} oleh ${s(e.coach, 40)}: ` + Object.entries(e).filter(([k, v]) => !["id", "date", "coach"].includes(k) && (typeof v === "number" || (typeof v === "string" && v))).map(([k, v]) => `${s(k, 14)} ${s(v, 160)}`).join(", "));
   if (evs.length) L.push("Penilaian terakhir:\n- " + evs.join("\n- "));

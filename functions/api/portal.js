@@ -16,8 +16,8 @@ async function makeToken(env, ids, clubId) {
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(payload)));
   return payload + "." + b64u(sig);
 }
-// Mengembalikan daftar id murid (huruf kecil) yang boleh dibuka token ini, atau null bila token tidak sah
-export async function tokenIds(env, tok) {
+// Isi token yang sah: { ids: id murid (huruf kecil), club: kode klub }, atau null bila token tidak sah
+export async function tokenData(env, tok) {
   const i = String(tok || "").indexOf(".");
   if (i < 1 || !env.TOKEN_SECRET) return null;
   try {
@@ -25,8 +25,13 @@ export async function tokenIds(env, tok) {
     if (!(await crypto.subtle.verify("HMAC", await hmacKey(env), fromB64u(tok.slice(i + 1)), enc.encode(payload)))) return null;
     const p = JSON.parse(new TextDecoder().decode(fromB64u(payload)));
     if (!p.exp || p.exp < Date.now() || !Array.isArray(p.ids)) return null;
-    return p.ids.map(x => String(x).toLowerCase());
+    return { ids: p.ids.map(x => String(x).toLowerCase()), club: String(p.c || "") };
   } catch (e) { return null; }
+}
+// Mengembalikan daftar id murid (huruf kecil) yang boleh dibuka token ini, atau null bila token tidak sah
+export async function tokenIds(env, tok) {
+  const d = await tokenData(env, tok);
+  return d ? d.ids : null;
 }
 // Nama dicocokkan tanpa membedakan huruf besar/kecil, tanda baca, dan spasi.
 // Diterima: nama lengkap, atau salah satu kata dari nama (minimal 3 huruf), kecuali kata umum seperti "Muhammad".

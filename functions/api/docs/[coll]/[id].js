@@ -36,11 +36,22 @@ async function planLimit(env, auth, coll, body) {
   const plan = await planOfClub(env, auth.club);
   if (!plan) return "";                                   // paket tidak dikenal: tanpa batas
   const u = await usageOf(env, auth.clubId);
-  if (coll === "students" && plan.maxStudents > 0 && !(body && body.cuti) && u.students >= plan.maxStudents)
+  if (coll === "students" && plan.maxStudents > 0 && !isCuti(body) && u.students >= plan.maxStudents)
     return "Paket " + plan.name + " dibatasi " + plan.maxStudents + " murid aktif. Upgrade ke paket lebih tinggi di menu Langganan.";
   if (coll === "units" && plan.maxUnits > 0 && u.units >= plan.maxUnits)
     return "Paket " + plan.name + " dibatasi " + plan.maxUnits + " unit. Upgrade ke paket lebih tinggi di menu Langganan.";
   return "";
+}
+
+// Perlu cek batas paket? Unit baru, atau murid yang (baru) menjadi aktif: murid baru tidak cuti, atau murid cuti diaktifkan lagi.
+// Tanpa cek ini batas bisa dilewati dengan menyimpan murid sebagai cuti lalu mengubahnya jadi aktif.
+const isCuti = d => !!(d && d.cuti && d.cuti !== "false");
+function needsPlanCheck(auth, coll, existing, next) {
+  if (auth.role === "superadmin") return false;
+  const had = existing && existing.data;
+  if (coll === "units") return !had;
+  if (coll === "students") return !isCuti(next) && (!had || isCuti(had));
+  return false;
 }
 
 // Koleksi khusus (akun pelatih, daftar klub) hanya lewat jalur masing-masing
@@ -70,8 +81,8 @@ export async function onRequestPut({ params, env, request }) {
   const existing = await getDoc(env, auth.clubId, params.coll, params.id);
   if (existing && existing.foreign) return J({ error: "forbidden cross-tenant" }, 403);
 
-  // Batas paket: hanya untuk data BARU (data lama tidak dihapus bila paket diturunkan) dan tidak untuk Super Admin
-  if (!existing && auth.role !== "superadmin" && (params.coll === "students" || params.coll === "units")) {
+  // Batas paket: hanya untuk data yang BARU dihitung (data lama tidak dihapus bila paket diturunkan) dan tidak untuk Super Admin
+  if (needsPlanCheck(auth, params.coll, existing, b)) {
     const lim = await planLimit(env, auth, params.coll, b);
     if (lim) return J({ error: lim, upgrade: true }, 402);
   }
@@ -113,6 +124,11 @@ export async function onRequestPatch({ params, env, request }) {
   if (mergeIds && (!b.ids || typeof b.ids !== "object" || Array.isArray(b.ids))) return J({ error: "bad ids" }, 400);
   const old = cur ? cur.data : {};
   const merged = mergeIds ? { ...old, ...b, ids: { ...(old.ids && typeof old.ids === "object" ? old.ids : {}), ...b.ids } } : { ...old, ...b };
+  // PATCH juga bisa membuat data baru atau mengaktifkan lagi murid cuti, jadi ikut dicek batas paketnya
+  if (needsPlanCheck(auth, params.coll, cur, merged)) {
+    const lim = await planLimit(env, auth, params.coll, merged);
+    if (lim) return J({ error: lim, upgrade: true }, 402);
+  }
   if (!(await putDoc(env, auth.clubId, params.coll, params.id, merged))) return J({ error: "forbidden cross-tenant" }, 403);
   if (mergeIds) await audit(env, auth.clubId, auth.role === "superadmin" ? "Super Admin" : "Admin", "owner", "data_simpan", { coll: params.coll, id: params.id, set: b.ids }, 10);
   else await log(env, auth, "data_simpan", params.coll, params.id, merged);

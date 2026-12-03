@@ -58,7 +58,7 @@ export async function planOfClub(env, club) {
   return s.plans.find(p => p.id === key || p.name.toLowerCase() === key) || null;
 }
 export async function usageOf(env, clubId) {
-  const st = await env.DB.prepare("SELECT COUNT(*) AS n FROM docs WHERE coll='students' AND json_extract(data,'$.clubId')=? AND coalesce(json_extract(data,'$.cuti'),0) IN (0,'false')").bind(clubId).first();
+  const st = await env.DB.prepare("SELECT COUNT(*) AS n FROM docs WHERE coll='students' AND json_extract(data,'$.clubId')=? AND coalesce(json_extract(data,'$.cuti'),0) IN (0,'false','')").bind(clubId).first();
   const un = await env.DB.prepare("SELECT COUNT(*) AS n FROM docs WHERE coll='units' AND json_extract(data,'$.clubId')=?").bind(clubId).first();
   return { students: (st && st.n) || 0, units: (un && un.n) || 0 };
 }

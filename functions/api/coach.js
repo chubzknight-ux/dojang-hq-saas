@@ -1,6 +1,6 @@
 import { J as _J, cleanSlug, clubRows, putDoc, getDoc } from "./_auth.js";
 import { userFromToken, ownerOf, cleanEvalDoc, jsonEtag, unitScope, scopeOf, audit, loadClub, clubInfo, hitLimit, ageOf } from "./staff.js";
-import { tokenIds } from "./portal.js";
+import { tokenData } from "./portal.js";
 
 const J = _J;
 const validId = id => /^[A-Za-z0-9_-]{1,120}$/.test(id);
@@ -29,7 +29,7 @@ export async function onRequestGet({ env, request }) {
 
   // Nomor WA pelatih hanya dikirim kepada orang tua yang sudah membuka portal dengan nama anak (header X-Portal-Token yang sah).
   const ptok = request.headers.get("X-Portal-Token");
-  const parentOk = !user && !!ptok && !!(await tokenIds(env, ptok));
+  const pdat = !user && ptok ? await tokenData(env, ptok) : null;
 
   let clubId = user ? user.clubId : cleanSlug(new URL(request.url).searchParams.get("club") || "");
   if (!clubId) {
@@ -41,6 +41,8 @@ export async function onRequestGet({ env, request }) {
     else return J({ needsClub: true });
   }
 
+  // token orang tua hanya membuka nomor WA pelatih di klub anaknya sendiri, bukan klub lain
+  const parentOk = !!pdat && !!clubId && pdat.club === clubId;
   const c = user ? { club: user._club } : await loadClub(env, clubId);
   if (c.error) return J({ error: c.error }, c.status || 404);
 

@@ -57,7 +57,8 @@ Setelah mengubah variabel, deploy ulang.
 - Pembatas percobaan (login admin 10x / 15 menit / IP, login pelatih, portal, ulasan, pembayaran) dihitung **atomik**, jadi ratusan permintaan paralel tidak bisa lolos bersamaan.
 - Daftar nama klub tidak ditampilkan ke publik. Orang tua dan pelatih harus memakai tautan dengan kode klub.
 - Header keamanan di `_headers`: Content-Security-Policy (hanya sumber yang dikenal: situs sendiri, Google Fonts, dan model pose MediaPipe), HSTS, anti-iframe, `nosniff`, kebijakan kamera hanya untuk situs sendiri.
-- Koleksi internal (`staff`, `clubs`, `invoices`, `billing_settings`, `ai_usage`, Champion) tidak bisa diubah lewat API data umum. Kuota harian Analisa Video tidak bisa direset oleh admin klub.
+- Koleksi internal (`staff`, `clubs`, `invoices`, `billing_settings`, `ai_usage`, Champion) tidak bisa diubah lewat API data umum. Kuota harian Analisa Video tidak bisa direset oleh admin klub dan dihitung atomik (permintaan bersamaan tidak bisa melewati batas; kuota dikembalikan bila analisa gagal).
+- Batas murid & unit per paket dicek setiap kali data baru dihitung, termasuk saat murid cuti diaktifkan lagi.
 - Unggahan data lewat API dibatasi 2 MB. Data dari pengguna selalu di-escape sebelum tampil.
 - Untuk pengamanan Super Admin yang lebih kuat, pasang Cloudflare Access (Zero Trust → Access → Applications → Self-hosted, domain aplikasi, policy Allow untuk email Anda, login One-time PIN). Gratis sampai 50 pengguna.
 
