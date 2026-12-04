@@ -27,6 +27,20 @@ test("bank soal: tiap geup menghasilkan 15 soal tanpa istilah dobel, jawaban sel
   assert.equal(new Set(D.map(d => d[2])).size, D.length);
 });
 
+test("bahasa Inggris: arti lengkap dan soal tidak memakai teks Indonesia", () => {
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(html.match(/\/\* ==JURUS-START==[\s\S]*?==JURUS-END== \*\//)[0] + "\nLANG='en';this.G={question,D};", ctx);
+  const { question, D } = ctx.G;
+  assert.ok(D.every(d => d.length === 5 && d[4]));
+  D.forEach(d => [0, 1, 2, 3].forEach(type => {
+    const q = question(d, type);
+    assert.ok(q.options.includes(q.right));
+    assert.equal(new Set(q.options).size, q.options.length);
+    assert.doesNotMatch(q.text.join(" "), /Apa arti|Istilah|Benar atau|kelompok/);
+  }));
+});
+
 test("skrip halaman tidak ada salah sintaks", () => {
   new vm.Script(html.split("<script>")[1].split("</script>")[0]);
 });
