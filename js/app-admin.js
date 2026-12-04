@@ -806,6 +806,11 @@ function anaCtx(st, date, mode) {
   return out;
 }
 const S = [];
+// Murid berhenti (keluar dari klub): disimpan sebagai cuti + keluar, tidak tampil di daftar / absen / kuota paket,
+// tapi riwayat iuran, tunggakan sebelum berhenti, dan pemasukan rekap tetap dihitung.
+const KS = [];
+const isKeluar = (d) => !!(d && d.keluar && d.keluar !== "false");
+const stuById = (id) => S.find((x) => x.id === id) || KS.find((x) => x.id === id);
 let UList = [],
   curUnit = localStorage.getItem("dojang_unit") || "all";
 let pendingLogoUri = "",
@@ -993,6 +998,7 @@ const unitS = () => (curUnit === "all" ? S : S.filter((s) => inU(s, curUnit)));
 const homeS = () => (curUnit === "all" ? S : S.filter((s) => (s.unit || "Utama") === curUnit));
 const homeActS = () => homeS().filter((s) => !s.cuti);
 const activeS = () => unitS().filter((s) => !s.cuti);
+const unitKS = () => (curUnit === "all" ? KS : KS.filter((s) => inU(s, curUnit)));
 const unitJ = () => (curUnit === "all" ? J : J.filter((c) => (c.unit || "Utama") === curUnit));
 const unitLabel = () => (curUnit === "all" ? T("Semua Unit Dojang", "All Dojang Units") : "Unit " + curUnit);
 const familyKey = (s) => {
@@ -1813,6 +1819,8 @@ let ST = "",
   ed = null,
   edCoach = null,
   cf = null,
+  cfKel = null,
+  showKel = false,
   cfCls = null,
   cfCoach = null,
   cfNow = null,
@@ -1841,6 +1849,7 @@ function sync(docs) {
   __rawStudents = Array.isArray(docs) ? docs : [];
   const BL = getBL();
   S.length = 0;
+  KS.length = 0;
   __rawStudents.forEach((d) => {
     if (!d) return;
     const rawName = String(d.n ?? d.name ?? "Tanpa Nama");
@@ -1876,9 +1885,12 @@ function sync(docs) {
     s.sk = { ...s._rawSk };
     SK.forEach((k) => (s.sk[k] = Number.isFinite(Number(s.sk[k])) ? Number(s.sk[k]) : 50));
     s.pct = Number(d.pct) || 0;
-    S.push(s);
+    s.keluar = isKeluar(d);
+    s.keluarTgl = String(d.keluarTgl || "");
+    (s.keluar ? KS : S).push(s);
   });
   S.sort((a, b) => String(a._n || "").localeCompare(String(b._n || ""), "id"));
+  KS.sort((a, b) => String(b.keluarTgl).localeCompare(String(a.keluarTgl)));
 }
 const prog = (s) => {
   const since = s.sejak || "0000-00-00";
@@ -1941,8 +1953,24 @@ function hudUnitHtml() {
 }
 const segTabs = (key, val, opts) =>
   `<div class="segtabs" role="group">${opts.map(([v, l]) => `<button type="button" data-ui="${key}" data-val="${v}" aria-pressed="${val === v}">${l}</button>`).join("")}</div>`;
+// Form "berhenti dari klub" di bawah baris murid
+const kelFormHtml = (s) =>
+  `<div class="note" style="flex-basis:100%;margin:8px 0 0;border-left-color:#C0392B"><b>🚪 ${T("Berhenti dari klub", "Left the club")}: ${s.n}</b><div class="mu" style="font-size:13px;margin:4px 0 8px">${T("Mulai tanggal ini murid tidak tampil lagi di daftar murid dan absensi, tidak ditagih iuran, dan tidak dihitung kuota paket. Bulan terakhir ditagih sesuai aturan iuran klub. Tunggakan sebelum berhenti tetap tercatat di Iuran. Bisa diaktifkan lagi kapan saja.", "From this date the student no longer appears in the student list or attendance, is not billed, and does not count toward the plan quota. The last month is billed by the club's tuition rule. Arrears from before leaving stay in Tuition. Can be reactivated any time.")}</div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><label class="mu" style="font-size:13px;margin:0;display:flex;gap:6px;align-items:center">${T("Berhenti sejak", "Left on")} <input id="kelTgl" type="date" max="${ymd()}" value="${ymd()}" style="padding:6px 8px"></label><input id="kelKet" type="text" maxlength="80" placeholder="${T("Alasan (opsional)", "Reason (optional)")}" style="flex:1 1 160px;padding:6px 8px"><button class="btn" data-a="kelGo" data-id="${s.id}">${T("Simpan", "Save")}</button><button class="btn ghost" data-a="kelNo">${T("Batal", "Cancel")}</button></div></div>`;
+// Daftar murid yang sudah berhenti (menu Murid, admin klub): bisa diaktifkan lagi atau dihapus
+const kelSecHtml = () => {
+  const L = unitKS();
+  if (ROLE !== "owner" || !L.length) return "";
+  return `<div class="sec"><h2 style="cursor:pointer;margin:0" data-a="toggleKel">🚪 ${T("Murid berhenti", "Students who left")} (${L.length}) ${showKel ? "▾" : "▸"}</h2>${
+    showKel
+      ? `<p class="mu" style="margin:8px 0 10px;font-size:13px">${T("Tidak tampil di daftar murid, absensi, dan kuota paket. Tunggakan sebelum berhenti tetap ada di Iuran → Riwayat Iuran.", "Hidden from the student list, attendance and plan quota. Arrears from before leaving stay in Tuition → Tuition History.")}</p>${L.map(
+          (s) =>
+            `<div class="row" style="flex-wrap:wrap"><span style="flex:1 1 0;min-width:0"><b>${s.n}</b> ${unitPills(s)} <span class="pill warn">🚪 ${isYmd(s.keluarTgl) ? esc(fmtTgl(s.keluarTgl)) : T("Berhenti", "Left")}</span> <span class="mu">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.b}${s.keluarKet ? " · " + esc(s.keluarKet) : ""}</span></span><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-a="kelBack" data-id="${s.id}">${T("Aktifkan lagi", "Reactivate")}</button><button class="btn ghost dn" data-a="del" data-id="${s.id}">${cf == s.id ? T("Yakin hapus? Ketuk lagi", "Confirm delete? Tap again") : T("Hapus", "Delete")}</button></span></div>`,
+        ).join("")}`
+      : ""
+  }</div>`;
+};
 const rowActs = (s) =>
-  `<span class="racts"><button class="btn ghost" data-a="edit" data-id="${s.id}">${T("Ubah", "Edit")}</button><details class="rmenu"${cf == s.id ? " open" : ""}><summary class="btn ghost" aria-label="${T("Aksi lain untuk", "More actions for")} ${esc(s._n)}">⋯</summary><div class="rmenu-p"><button type="button" class="rm-i" data-lid="${s.id}">📊 ${T("Laporan murid", "Student report")}</button><button type="button" class="rm-i" data-a="copyPortal" data-id="${s.id}">🔗 ${T("Salin link Portal Orang Tua", "Copy parent portal link")}</button><button type="button" class="rm-i" data-a="copyChamp" data-id="${s.id}">🏆 ${T("Salin link Champion (tanpa portal)", "Copy Champion link (no portal)")}</button><button type="button" class="rm-i dn" data-a="del" data-id="${s.id}">🗑️ ${cf == s.id ? T("Yakin hapus? Ketuk lagi", "Confirm delete? Tap again") : T("Hapus murid", "Delete student")}</button></div></details></span>`;
+  `<span class="racts"><button class="btn ghost" data-a="edit" data-id="${s.id}">${T("Ubah", "Edit")}</button><details class="rmenu"${cf == s.id ? " open" : ""}><summary class="btn ghost" aria-label="${T("Aksi lain untuk", "More actions for")} ${esc(s._n)}">⋯</summary><div class="rmenu-p"><button type="button" class="rm-i" data-lid="${s.id}">📊 ${T("Laporan murid", "Student report")}</button><button type="button" class="rm-i" data-a="copyPortal" data-id="${s.id}">🔗 ${T("Salin link Portal Orang Tua", "Copy parent portal link")}</button><button type="button" class="rm-i" data-a="copyChamp" data-id="${s.id}">🏆 ${T("Salin link Champion (tanpa portal)", "Copy Champion link (no portal)")}</button>${ROLE === "owner" ? `<button type="button" class="rm-i" data-a="kelForm" data-id="${s.id}">🚪 ${T("Berhenti dari klub", "Left the club")}</button>` : ""}<button type="button" class="rm-i dn" data-a="del" data-id="${s.id}">🗑️ ${cf == s.id ? T("Yakin hapus? Ketuk lagi", "Confirm delete? Tap again") : T("Hapus murid", "Delete student")}</button></div></details></span>${cfKel === s.id ? kelFormHtml(s) : ""}`;
 addEventListener("online", () =>
   document.querySelectorAll(".hud-st").forEach((el) => {
     el.outerHTML = hudStHtml();
@@ -2903,10 +2931,11 @@ V.mur = () => {
     `<div class="top"><h1>${T("Murid", "Students")}</h1><button class="btn" data-a="add">${T("Tambah murid", "Add student")}</button></div>` +
     form +
     (uAll.length
-      ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Aktif", "Active Students")} (${actCnt}) (${esc(unitLabel())})</h2>${ROLE === "owner" && actCnt && !pickMode ? `<button class="btn ghost" data-a="pickStart" data-id="cuti">☑️ ${T("Cutikan beberapa murid", "Put several on leave")}</button>` : ""}</div>${pickMode === "cuti" ? pickPanel("cuti") : ""}${liburNoteMur(act)}<div style="height:10px"></div>${renderFilterBox(actCnt)}${actCnt ? activeListHtml : `<p class="mu">${T("Tidak ada murid aktif di filter ini.", "No active students match this filter.")}</p>`}${pickMode === "cuti" ? pickBar("cuti") : ""}</div>${cutiCnt ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Sedang Cuti", "Students on Leave")} (${cutiCnt})</h2>${ROLE === "owner" && !pickMode ? `<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-a="pickStart" data-id="aktif">☑️ ${T("Pilih untuk diaktifkan", "Select to reactivate")}</button><button class="btn ghost" data-a="aktifAll">${cfAktifAll === "all" ? T("Yakin aktifkan " + cutiCnt + " murid?", "Reactivate " + cutiCnt + " students?") : T("Aktifkan semua", "Reactivate all")}</button>${cfAktifAll === "all" ? `<button class="btn ghost" data-a="aktifAllNo">${T("Batal", "Cancel")}</button>` : ""}</span>` : ""}</div><p class="mu" style="margin:8px 0 10px">${T("Murid cuti dibebaskan dari iuran, absensi, dan penilaian. Untuk libur latihan bersama, pakai Pengumuman → libur latihan, jadi murid tidak perlu dicutikan.", "Students on leave are exempt from tuition, attendance, and evaluations. For a club-wide break, use Announcements → training break instead of leave.")}</p>${pickMode === "aktif" ? pickPanel("aktif") : ""}${cutiListHtml}${pickMode === "aktif" ? pickBar("aktif") : ""}</div>` : ""}`
+      ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Aktif", "Active Students")} (${actCnt}) (${esc(unitLabel())})</h2>${ROLE === "owner" && actCnt && !pickMode ? `<button class="btn ghost" data-a="pickStart" data-id="cuti">☑️ ${T("Cutikan beberapa murid", "Put several on leave")}</button>` : ""}</div>${pickMode === "cuti" ? pickPanel("cuti") : ""}${liburNoteMur(act)}<div style="height:10px"></div>${renderFilterBox(actCnt)}${actCnt ? activeListHtml : `<p class="mu">${T("Tidak ada murid aktif di filter ini.", "No active students match this filter.")}</p>`}${pickMode === "cuti" ? pickBar("cuti") : ""}</div>${cutiCnt ? `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">${T("Murid Sedang Cuti", "Students on Leave")} (${cutiCnt})</h2>${ROLE === "owner" && !pickMode ? `<span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-a="pickStart" data-id="aktif">☑️ ${T("Pilih untuk diaktifkan", "Select to reactivate")}</button><button class="btn ghost" data-a="aktifAll">${cfAktifAll === "all" ? T("Yakin aktifkan " + cutiCnt + " murid?", "Reactivate " + cutiCnt + " students?") : T("Aktifkan semua", "Reactivate all")}</button>${cfAktifAll === "all" ? `<button class="btn ghost" data-a="aktifAllNo">${T("Batal", "Cancel")}</button>` : ""}</span>` : ""}</div><p class="mu" style="margin:8px 0 10px">${T("Selama cuti murid tidak ditagih iuran dan tidak dihitung di absensi & penilaian. Tunggakan sebelum cuti tetap ditagih. Murid yang keluar dari klub: pakai ⋯ → Berhenti dari klub. Untuk libur latihan bersama, pakai Pengumuman → libur latihan, jadi murid tidak perlu dicutikan.", "While on leave, students are not billed and are not counted in attendance & evaluations. Arrears from before the leave are still owed. For students leaving the club: use ⋯ → Left the club. For a club-wide break, use Announcements → training break instead of leave.")}</p>${pickMode === "aktif" ? pickPanel("aktif") : ""}${cutiListHtml}${pickMode === "aktif" ? pickBar("aktif") : ""}</div>` : ""}`
       : f
         ? ""
         : emp()) +
+    kelSecHtml() +
     (ROLE !== "owner" ? "" : ld)
   );
 };
@@ -3250,7 +3279,9 @@ function rkpCalc(m, L, u) {
   const ids = new Set(L.map((s) => s.id)),
     act = L.filter((s) => !s.cuti),
     LM = u ? S.filter((s) => inU(s, u)) : L,
-    actM = LM.filter((s) => !s.cuti);
+    actM = LM.filter((s) => !s.cuti),
+    // uang & tunggakan: termasuk murid cuti (tunggakan sebelum cuti) dan murid berhenti (sebelum berhenti)
+    LK = [...LM, ...(u ? KS.filter((s) => inU(s, u)) : L === S ? KS : [])];
   const ses = A.filter(
     (x) => x && x.ids && String(x.id || "").startsWith(m) && Object.keys(x.ids).some((k) => x.ids[k] && ids.has(k)),
   );
@@ -3258,10 +3289,15 @@ function rkpCalc(m, L, u) {
   const mAtt = attCalc(L, A, Um, m),
     rates = act.map((s) => mAtt.get(s.id)).filter((r) => r && r.n).map((r) => r.h / r.n);
   const att = rates.length ? Math.round((rates.reduce((a, b) => a + b, 0) / rates.length) * 100) : null;
-  const pids = (P.find((x) => x.id == m) || {}).ids || {},
-    paid = LM.filter((s) => pids[s.id]),
+  const pd = P.find((x) => x.id == m) || {},
+    pids = pd.ids || {},
+    paid = LK.filter((s) => pids[s.id]),
     bebas = actM.filter((s) => !pids[s.id] && noFee(s, m, u)),
-    unpaid = actM.filter((s) => !pids[s.id] && !noFee(s, m, u));
+    unpaid = LK.filter((s) => !pids[s.id] && !noFee(s, m, u) && firstSeen(s).slice(0, 7) <= m);
+  // murid yang sudah dihapus: pemasukannya tetap dihitung dari nominal yang disimpan saat ditandai lunas
+  const known = new Set([...S, ...KS].map((s) => s.id)),
+    gone = !u && L !== S ? [] : Object.keys(pids).filter((k) => pids[k] && !known.has(k) && pd.amt && pd.amt[k] && typeof pd.amt[k] === "object"),
+    goneRp = gone.reduce((t, k) => t + Object.entries(pd.amt[k]).reduce((a, [x, v]) => a + (!u || unitEq(x, u) ? Number(v) || 0 : 0), 0), 0);
   const baru = L.filter((s) => firstSeen(s).slice(0, 7) === m);
   const naik = L.filter(
     (s) => Array.isArray(s.sabukHist) && s.sabukHist.some((h) => h && String(h.t || "").startsWith(m)),
@@ -3276,8 +3312,8 @@ function rkpCalc(m, L, u) {
     baru,
     sesi: ses.length,
     att,
-    masuk: paid.reduce((a, s) => a + paidAmt(s, m, u), 0),
-    lunas: paid.length,
+    masuk: paid.reduce((a, s) => a + paidAmt(s, m, u), 0) + goneRp,
+    lunas: paid.length + gone.length,
     belum: unpaid.length,
     belumRp: unpaid.reduce((a, s) => a + dueOf(s, m, u), 0),
     bebas: bebas.length,
@@ -3566,9 +3602,10 @@ V.iur = () => {
   // Satu centang Lunas untuk semua unitnya (orang tua membayar sekali).
   const IU = curUnit === "all" ? null : curUnit,
     uAll = unitS(),
-    act = uAll.filter((s) => !s.cuti),
-    cuti = uAll.filter((s) => s.cuti),
     ids = (P.find((x) => x.id == ym) || {}).ids || {},
+    // murid cuti / berhenti tetap muncul bila bulan ini ada tagihannya (mis. tunggakan sebelum cuti) atau sudah lunas
+    act = [...uAll, ...unitKS()].filter((s) => !s.cuti || ids[s.id] || !noFee(s, ym, IU)),
+    cuti = uAll.filter((s) => s.cuti && !act.includes(s)),
     paidAct = act.filter((s) => ids[s.id]),
     // bulan yang dibebaskan karena libur (pengumuman libur) tidak ditagih
     isBebas = (s) => !ids[s.id] && !!noFee(s, ym, IU),
@@ -3589,7 +3626,7 @@ V.iur = () => {
   const famGroup = (s) => {
     const fk = familyKey(s);
     if (fk.startsWith("id:")) return [s];
-    return S.filter((x) => !x.cuti && familyKey(x) === fk);
+    return [...S, ...KS].filter((x) => familyKey(x) === fk && (!x.cuti || ids[x.id] || !noFee(x, ym)));
   };
   const libN = bebasAct.filter((s) => noFee(s, ym, IU) === "libur").length,
     cutiMN = bebasAct.length - libN;
@@ -3696,7 +3733,7 @@ V.iur = () => {
                 remBtn = `<span class="pill" style="margin-right:6px">${T("Digabung ke 1 WA", "Merged into 1 WA")}</span>`;
               }
             }
-            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span>${liburPill(s)} ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${feeParts(s).length > 1 ? `<span class="pill" title="${T("Iuran per unit", "Fee per unit")}">${feeParts(s).map((p) => esc(p.u) + " " + rp(p.fee)).join(" + ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (bebasTxt(noFee(s, ym, IU))) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
+            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${s.keluar ? `<span class="pill warn">🚪 ${T("Berhenti", "Left")}${isYmd(s.keluarTgl) ? " " + esc(fmtTgl(s.keluarTgl)) : ""}</span>` : s.cuti ? `<span class="pill leave">${T("Cuti", "On Leave")}</span>` : ""} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span>${liburPill(s)} ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${feeParts(s).length > 1 ? `<span class="pill" title="${T("Iuran per unit", "Fee per unit")}">${feeParts(s).map((p) => esc(p.u) + " " + rp(p.fee)).join(" + ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (bebasTxt(noFee(s, ym, IU))) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
           })
           .join(
             "",
@@ -3881,7 +3918,8 @@ const rpShort = (n) =>
   n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " jt" : n >= 1e3 ? Math.round(n / 1e3) + " rb" : String(n);
 function iurHistoryData() {
   const IU = curUnit === "all" ? null : curUnit,
-    act = activeS(),
+    // murid cuti / berhenti ikut dihitung: tunggakan sebelum cuti / berhenti tetap ditagih (bulan cuti sendiri bebas)
+    act = [...unitS(), ...unitKS()],
     months = iurMonths(iurRange).reverse(); // bulan terbaru di kiri
   const paidBy = new Map();
   P.forEach((p) => {
@@ -3910,6 +3948,7 @@ function iurHistoryData() {
       const cells = months.map((mm) => {
         const ps = paidBy.get(mm);
         if (ps && ps.has(s.id)) return "paid";
+        if (s.keluar && isYmd(s.keluarTgl) && mm > s.keluarTgl.slice(0, 7)) return "na";
         // bulan pertama: bulan masuk (Tanggal mulai latihan / tanggal didaftarkan), atau absen / iuran pertama
         const f0 = first.get(s.id),
           jm = isYmd(s.masuk) ? s.masuk.slice(0, 7) : isYmd(s.daftar) && (!f0 || s.daftar.slice(0, 7) < f0) ? s.daftar.slice(0, 7) : "",
@@ -3925,6 +3964,7 @@ function iurHistoryData() {
       });
       return { s, cells, owe, amt: months.reduce((t, mm, i) => t + (cells[i] === "due" ? dueOf(s, mm, IU) : 0), 0) };
     })
+    .filter((r) => !r.s.cuti || r.owe > 0 || r.cells.includes("paid"))
     .sort((a, b) => b.owe - a.owe || String(a.s.n).localeCompare(String(b.s.n)));
   const colTot = months.map((mm, i) => {
     const ps = rows.filter((r) => r.cells[i] === "paid");
@@ -3939,7 +3979,7 @@ function iurHistoryData() {
   };
 }
 function iurHistoryHtml() {
-  if (!activeS().length) return "";
+  if (!activeS().length && !unitKS().length) return "";
   const h = iurHistoryData();
   const mLbl = (mm) => mm.slice(5) + "/" + mm.slice(2, 4);
   const cell = (c) =>
@@ -3956,11 +3996,11 @@ function iurHistoryHtml() {
   const body = h.rows
     .map(
       (r) =>
-        `<tr style="border-top:1px solid var(--ln)"><td style="position:sticky;left:0;background:var(--sf);padding:6px 8px;white-space:nowrap"><b>${esc(r.s.n)}</b>${curUnit === "all" ? ` <span class="mu" style="font-size:11.5px">${esc(r.s.unit || "")}</span>` : ""}</td><td style="padding:6px 8px;white-space:nowrap;text-align:right">${r.owe ? `<b style="color:var(--rd)">${r.owe} ${T("bln", "mo")}</b><br><span class="mu" style="font-size:12px">${rpShort(r.amt)}</span>` : `<span style="color:var(--ok)">✓</span>`}</td>${r.cells.map(cell).join("")}</tr>`,
+        `<tr style="border-top:1px solid var(--ln)"><td style="position:sticky;left:0;background:var(--sf);padding:6px 8px;white-space:nowrap"><b>${esc(r.s._n)}</b>${r.s.keluar ? ` <span class="pill warn" style="font-size:11px">🚪 ${T("Berhenti", "Left")}</span>` : r.s.cuti ? ` <span class="pill leave" style="font-size:11px">${T("Cuti", "Leave")}</span>` : ""}${curUnit === "all" ? ` <span class="mu" style="font-size:11.5px">${esc(r.s.unit || "")}</span>` : ""}</td><td style="padding:6px 8px;white-space:nowrap;text-align:right">${r.owe ? `<b style="color:var(--rd)">${r.owe} ${T("bln", "mo")}</b><br><span class="mu" style="font-size:12px">${rpShort(r.amt)}</span>` : `<span style="color:var(--ok)">✓</span>`}</td>${r.cells.map(cell).join("")}</tr>`,
     )
     .join("");
   const foot = `<tr style="border-top:2px solid var(--ln)"><td style="position:sticky;left:0;background:var(--sf);padding:6px 8px"><b>${T("Terkumpul", "Collected")}</b></td><td></td>${h.colTot.map((c) => `<td style="text-align:center;font-size:11.5px;padding:6px 3px;white-space:nowrap">${rpShort(c.amt)}<br><span class="mu">${c.n}</span></td>`).join("")}</tr>`;
-  return `<div class="sec" id="iurHist"><div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap"><div><h2 style="margin:0">📅 ${T("Riwayat Iuran", "Tuition History")}</h2><span class="mu">${T("Siapa yang menunggak berapa bulan", "Who is behind, and by how many months")}</span></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="iurRange" style="width:auto"><option value="6" ${iurRange === 6 ? "selected" : ""}>6 ${T("bulan", "months")}</option><option value="12" ${iurRange === 12 ? "selected" : ""}>12 ${T("bulan", "months")}</option><option value="24" ${iurRange === 24 ? "selected" : ""}>24 ${T("bulan", "months")}</option></select><button class="btn ghost" data-a="iurCsv">⬇️ CSV</button></div></div><div class="kpis" style="margin-top:12px"><div class="kpi"><strong style="font-size:clamp(20px,6.5vw,30px)">${rp(h.totOwe)}</strong>${T("Perkiraan tunggakan", "Estimated arrears")}</div><div class="kpi"><strong style="font-size:clamp(20px,6.5vw,30px)">${h.nOwe}</strong>${T("murid menunggak", "students behind")}</div></div><div style="overflow-x:auto;margin-top:8px"><table style="border-collapse:collapse;width:100%;font-size:13.5px"><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div><p class="mu" style="font-size:12px;margin:10px 0 0">${T("✓ lunas · ✗ belum lunas · 🏖️ libur · 💤 cuti (keduanya bebas iuran) · · belum dihitung. Murid mulai dihitung sejak pertama kali tercatat hadir atau membayar. Nilai tunggakan memakai tarif saat ini.", "✓ paid · ✗ unpaid · 🏖️ break · 💤 leave (both no fee) · · not counted. A student counts from the first month they are recorded present or paying. Amounts use the current rate.")}</p></div>`;
+  return `<div class="sec" id="iurHist"><div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap"><div><h2 style="margin:0">📅 ${T("Riwayat Iuran", "Tuition History")}</h2><span class="mu">${T("Siapa yang menunggak berapa bulan", "Who is behind, and by how many months")}</span></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="iurRange" style="width:auto"><option value="6" ${iurRange === 6 ? "selected" : ""}>6 ${T("bulan", "months")}</option><option value="12" ${iurRange === 12 ? "selected" : ""}>12 ${T("bulan", "months")}</option><option value="24" ${iurRange === 24 ? "selected" : ""}>24 ${T("bulan", "months")}</option></select><button class="btn ghost" data-a="iurCsv">⬇️ CSV</button></div></div><div class="kpis" style="margin-top:12px"><div class="kpi"><strong style="font-size:clamp(20px,6.5vw,30px)">${rp(h.totOwe)}</strong>${T("Perkiraan tunggakan", "Estimated arrears")}</div><div class="kpi"><strong style="font-size:clamp(20px,6.5vw,30px)">${h.nOwe}</strong>${T("murid menunggak", "students behind")}</div></div><div style="overflow-x:auto;margin-top:8px"><table style="border-collapse:collapse;width:100%;font-size:13.5px"><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div><p class="mu" style="font-size:12px;margin:10px 0 0">${T("✓ lunas · ✗ belum lunas · 🏖️ libur · 💤 cuti (keduanya bebas iuran) · · belum dihitung. Murid dihitung sejak tanggal mulai latihan / didaftarkan (atau pertama kali hadir / membayar), sampai tanggal berhenti. Tunggakan sebelum cuti atau berhenti tetap ditagih. Nilai tunggakan memakai tarif yang berlaku di bulan itu.", "✓ paid · ✗ unpaid · 🏖️ break · 💤 leave (both no fee) · · not counted. A student counts from their start / registration date (or first attendance / payment) until they leave. Arrears from before leave or leaving are still owed. Amounts use the rate in effect that month.")}</p></div>`;
 }
 const __iurOrig = V.iur;
 V.iur = () => {
@@ -5851,6 +5891,44 @@ document.addEventListener("click", async (e) => {
       cfNow = null;
       toast(T("Pelatih dihapus permanen", "Coach deleted permanently"));
       draw();
+    } else if (a == "toggleKel") {
+      showKel = !showKel;
+      return draw();
+    } else if (a == "kelForm") {
+      cfKel = id;
+      cf = null;
+      return draw();
+    } else if (a == "kelNo") {
+      cfKel = null;
+      return draw();
+    } else if (a == "kelGo") {
+      // berhenti = cuti (tidak ditagih, tidak dihitung kuota, dicatat ke riwayat cuti saat diaktifkan lagi) + tanda keluar
+      const s = S.find((x) => x.id === id);
+      if (!s) return;
+      const t = String((document.getElementById("kelTgl") || {}).value || ""),
+        tgl = isYmd(t) && t <= ymd() ? t : ymd(),
+        ket = String((document.getElementById("kelKet") || {}).value || "").trim().slice(0, 80);
+      await C("students")
+        .doc(id)
+        .update({
+          keluar: true,
+          keluarTgl: tgl,
+          keluarKet: ket,
+          cuti: true,
+          cutiTgl: s.cuti && isYmd(s.cutiTgl) && s.cutiTgl < tgl ? s.cutiTgl : tgl,
+          cutiKet: s.cuti ? s.cutiKet || "" : "",
+          cutiSampai: "",
+        });
+      cfKel = null;
+      toast("🚪 " + s._n + T(" ditandai berhenti", " marked as left"));
+    } else if (a == "kelBack") {
+      const s = KS.find((x) => x.id === id);
+      try {
+        await C("students").doc(id).update({ keluar: false, keluarTgl: "", keluarKet: "", cuti: false, cutiKet: "", cutiTgl: "", cutiSampai: "" });
+        toast("✓ " + (s ? s._n : "") + T(" aktif lagi", " is active again"));
+      } catch (e) {
+        toast((e && e.message) || T("Gagal menyimpan", "Save failed"));
+      }
     } else if (a == "toggleArsip") {
       showArsip = !showArsip;
       return draw();
@@ -6233,7 +6311,7 @@ document.addEventListener("change", async (e) => {
     now = t.checked;
   const ids = { ...((r && r.ids) || {}), [id]: now };
   // nominal iuran per unit saat dicentang lunas (dibaca paidAmt): kenaikan tarif nanti tidak mengubah bulan ini
-  const stSnapS = !att && now ? S.find((x) => x.id === id) : null,
+  const stSnapS = !att && now ? stuById(id) : null,
     stSnap = stSnapS ? paidSnap(stSnapS, key) : null;
   if (r) r.ids = ids;
   if (r && !att) r.amt = { ...(r.amt || {}), [id]: stSnap };
@@ -6249,7 +6327,7 @@ document.addEventListener("change", async (e) => {
         : { month: key, updatedAt: ymd() + " " + hm(), amt: { [id]: now && stSnap ? stSnap : null } },
       { [id]: now },
     );
-    const stObj = S.find((s) => s.id === id),
+    const stObj = stuById(id),
       stName = stObj ? stObj._n : T("Murid", "Student");
     if (res === "queued")
       toast(

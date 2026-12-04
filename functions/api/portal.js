@@ -185,7 +185,7 @@ export async function onRequestGet({ request, env }) {
     : [];
 
   // hanya data yang ditampilkan di portal orang tua (tanpa nomor WA & data internal lain)
-  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "cutiSampai", "cutiHist", "sejak", "masuk", "daftar", "sk", "siap", "pct", "note", "sabukHist"];
+  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "cutiSampai", "cutiHist", "keluar", "keluarTgl", "sejak", "masuk", "daftar", "sk", "siap", "pct", "note", "sabukHist"];
   const student = {};
   for (const k of SHOW) if (st[k] !== undefined) student[k] = st[k];
   if (st.lahir) student.a = ageOf(st.lahir, st.a);      // usia ikut bertambah tiap tahun (tanggal lahir sendiri tidak dikirim)

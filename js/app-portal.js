@@ -206,7 +206,9 @@ function renderParentPortal() {
       ") di " +
       CN() +
       ".";
-  const cutiBanner = d.cuti
+  const cutiBanner = d.keluar && d.keluar !== "false"
+    ? `<div class="note" style="border-left-color:#C0392B"><b>${T("Status Murid: Sudah Berhenti", "Student Status: Left the Club")}</b>${isYmd(d.keluarTgl) ? " (" + T("sejak", "since") + " " + esc(fmtTgl(d.keluarTgl)) + ")" : ""} · ${T("Tidak ada iuran baru. Hubungi admin dojang bila masih ada iuran bulan sebelumnya yang belum diselesaikan.", "No new fees. Contact the dojang admin if fees from earlier months are still outstanding.")}</div>`
+    : d.cuti
     ? `<div class="note" style="border-left-color:#F2B600"><b>${T("Status Murid: Sedang Cuti", "Student Status: On Leave")}</b>${d.cutiKet ? " · " + esc(d.cutiKet) : ""}${d.cutiTgl ? " (" + T("sejak", "since") + " " + esc(d.cutiTgl) + (isYmd(d.cutiSampai) ? " " + T("s/d", "until") + " " + esc(fmtTgl(d.cutiSampai)) : "") + ")" : ""}</div>`
     : "";
   const sibs = Array.isArray(data.siblings) ? data.siblings : [];

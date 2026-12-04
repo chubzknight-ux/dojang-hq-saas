@@ -95,12 +95,14 @@ export function clubContext(role, raw, today) {
 
   const F = clubFacts(role, raw, today);
   if (F.unitSes.size) L.push("Sesi latihan tercatat 30 hari terakhir: " + [...F.unitSes].map(([u, n]) => `${u} ${n} sesi`).join(", "));
-  const active = F.list.filter(x => !x.st.cuti), cuti = F.list.length - active.length;
+  const active = F.list.filter(x => !x.st.cuti), cuti = F.list.filter(x => x.st.cuti && !isKel(x.st)).length;
   L.push(`Murid aktif: ${active.length}${cuti ? `, cuti: ${cuti}` : ""}${(d.students || []).length > MAX_STUDENTS ? ` (ditampilkan ${MAX_STUDENTS} pertama)` : ""}`);
   if (showPay) L.push(`Iuran ${ym}: ${active.filter(x => !x.owed.includes(ym)).length} dari ${active.length} murid aktif sudah bayar atau bebas iuran. Aturan iuran saat cuti/libur di klub ini: ${F.mode === "prorata" ? "PRO-RATA (iuran dipotong per hari cuti + hari libur bulan yang dicentang, dibulatkan Rp 1.000)" : "SEPARUH BULAN (bulan bebas iuran bila cuti minimal separuh bulan atau dicentang di pengumuman libur)"}`);
   L.push("Daftar murid (nama · unit · sabuk · usia · kelas sekolah · hadir 30 hari / sesi unit · terakhir hadir · nilai · status" + (showPay ? " · iuran" : "") + "):");
   for (const x of F.list) {
     const st = x.st;
+    // murid yang sudah berhenti hanya disebut bila masih punya tunggakan
+    if (isKel(st) && !x.owed.length) continue;
     const parts = [s(st.n, 60), x.us.join(" + "), "sabuk " + belt(st.bi)];
     if (Number(st.a) > 0) parts.push(Number(st.a) + " th");
     if (st.kls) parts.push("kelas " + s(st.kls, 12));
@@ -110,8 +112,9 @@ export function clubContext(role, raw, today) {
     if (st.sk && typeof st.sk === "object") { const sk = Object.entries(st.sk).filter(([, v]) => v != null && v !== "").map(([k, v]) => `${s(k, 14)} ${Math.round(Number(v) || 0)}`); if (sk.length) parts.push("(" + sk.join(", ") + ")"); }
     if (x.evalDate) parts.push("dinilai " + x.evalDate);
     if (st.siap) parts.push("SIAP UJIAN");
-    if (st.cuti) parts.push("CUTI" + (st.cutiKet ? " (" + s(st.cutiKet, 60) + ")" : ""));
-    if (showPay && !st.cuti) {
+    if (isKel(st)) parts.push("SUDAH BERHENTI dari klub" + (st.keluarTgl ? " sejak " + s(st.keluarTgl, 10) : ""));
+    else if (st.cuti) parts.push("CUTI" + (st.cutiKet ? " (" + s(st.cutiKet, 60) + ")" : ""));
+    if (showPay && (!st.cuti || x.owed.length)) {
       parts.push(x.owed.length ? "belum bayar: " + x.owed.join(", ") : "iuran lunas");
       const fp = feeParts(st, d.units || []);
       if (st.fee || fp.length > 1) parts.push("tarif " + fp.map(p => (fp.length > 1 ? s(p.u, 40) + " " : "") + "Rp" + p.fee.toLocaleString("id-ID")).join(" + ") + "/bulan");
@@ -129,6 +132,8 @@ export function clubContext(role, raw, today) {
 }
 
 // Angka per murid (dipakai ringkasan untuk AI dan jawaban cepat tanpa AI). owed hanya diisi untuk admin.
+// murid berhenti dari klub (disimpan sebagai cuti + keluar)
+const isKel = st => !!(st && st.keluar && st.keluar !== "false");
 export function clubFacts(role, raw, today) {
   const d = role === "pelatih" ? raw : (raw.data || {});
   const students = (d.students || []).slice(0, MAX_STUDENTS);
@@ -172,7 +177,8 @@ export function clubFacts(role, raw, today) {
     const from = joinYmd(st) || [firstBy.get(id) || "", firstPaid ? firstPaid + "-01" : ""].filter(Boolean).sort()[0] || "";
     const start = ymOf(from) || "0000-00";
     // bulan libur bebas iuran dan bulan yang sebagian besar cuti tidak dihitung tunggakan
-    const owed = role === "admin" && !st.cuti ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m) && !freeM(st, m)) : [];
+    // murid cuti / berhenti tetap punya tunggakan bulan sebelum cuti / berhenti (bulan cuti sendiri bebas)
+    const owed = role === "admin" ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m) && !freeM(st, m)) : [];
     // sesi murid ini: tanggal latihan unitnya, tanpa sebelum mulai berlatih dan tanpa masa cuti (hari ia hadir tetap dihitung)
     const ds = new Set();
     for (const u of us) for (const d of unitDates.get(u) || []) if ((d >= from && !inCuti(st, d)) || hadirOn.has(id + "|" + d)) ds.add(d);
@@ -206,9 +212,10 @@ export function quickAnswer(role, raw, q, today) {
     const act = F.list.filter(x => !x.st.cuti);
     if (is("bayar")) {
       if (role !== "admin") return "Info iuran hanya bisa dilihat admin klub.";
-      const due = act.filter(x => x.owed.length).sort((a, b) => b.owed.length - a.owed.length || String(a.st.n).localeCompare(String(b.st.n)));
+      // termasuk tunggakan murid yang sekarang cuti / sudah berhenti (bulan sebelum cuti / berhenti)
+      const due = F.list.filter(x => x.owed.length).sort((a, b) => b.owed.length - a.owed.length || String(a.st.n).localeCompare(String(b.st.n)));
       if (!due.length) return `Semua ${act.length} murid aktif sudah lunas iuran (sampai ${F.ym}). 👍`;
-      return `${due.length} dari ${act.length} murid aktif belum lunas:\n` + nameList(due, x => `- ${s(x.st.n, 60)} (${x.us.join(" + ")}): ${x.owed.join(", ")}`) + "\n\nKirim pengingat dari menu Iuran → Ingatkan.";
+      return `${due.length} murid belum lunas:\n` + nameList(due, x => `- ${s(x.st.n, 60)} (${x.us.join(" + ")})${isKel(x.st) ? " [sudah berhenti]" : x.st.cuti ? " [cuti]" : ""}: ${x.owed.join(", ")}`) + "\n\nKirim pengingat dari menu Iuran → Ingatkan.";
     }
     if (is("jarang")) {
       const low = act.filter(x => x.ses > 0 && x.hadir / x.ses < 0.5).sort((a, b) => a.hadir / a.ses - b.hadir / b.ses);
@@ -230,7 +237,7 @@ export function quickAnswer(role, raw, q, today) {
     if (is("jumlah")) {
       const per = new Map();
       for (const x of act) for (const u of x.us) per.set(u, (per.get(u) || 0) + 1);
-      const cuti = F.list.length - act.length;
+      const cuti = F.list.filter(x => x.st.cuti && !isKel(x.st)).length;
       return `Murid aktif: ${act.length}${cuti ? ` (ditambah ${cuti} cuti)` : ""}.` + (per.size > 1 ? "\nPer unit:\n" + [...per].map(([u, n]) => `- ${u}: ${n}`).join("\n") : "");
     }
     if (is("umum")) {
@@ -243,8 +250,11 @@ export function quickAnswer(role, raw, q, today) {
   if (role === "ortu") {
     const st = raw.student || {}, name = s(st.n, 60);
     if (is("bayar")) {
-      if (st.cuti) return `${name} sedang cuti, jadi tidak ada iuran yang ditagih selama cuti. Hubungi admin dojang bila ada pertanyaan.`;
       const un = unpaidMonths(raw, today);
+      if (st.cuti) {
+        const why = isKel(st) ? `${name} sudah berhenti dari klub, jadi tidak ada iuran baru` : `${name} sedang cuti, jadi tidak ada iuran yang ditagih selama cuti`;
+        return un.length ? `${why}. Iuran sebelumnya yang belum tercatat lunas: ${un.join(", ")}. Bila sudah bayar, hubungi admin dojang.` : `${why}. Hubungi admin dojang bila ada pertanyaan.`;
+      }
       return un.length ? `Iuran ${name} yang belum tercatat lunas: ${un.join(", ")}. Bila sudah bayar, hubungi admin dojang.` : `Iuran ${name} sudah tercatat lunas. Terima kasih! 🙏`;
     }
     if (is("hadirku") || is("jarang")) {
@@ -277,7 +287,7 @@ function unpaidMonths(raw, today) {
 export function portalContext(raw, today) {
   const st = raw.student || {}, club = raw.club || {};
   const L = [`Klub: ${s(club.name, 80)} · Kepala pelatih: ${s(club.headCoach, 60)}`];
-  L.push(`Anak: ${s(st.n, 60)} · unit ${unitsOf(st).join(" + ")} · sabuk ${belt(st.bi)}${Number(st.a) > 0 ? " · " + st.a + " th" : ""}${st.kls ? " · kelas " + s(st.kls, 12) : ""}${st.cuti ? " · sedang CUTI" : ""}${st.siap ? " · sudah ditandai SIAP UJIAN kenaikan sabuk" : ""}${st.sejak ? " · berlatih sejak " + s(st.sejak, 10) : ""}`);
+  L.push(`Anak: ${s(st.n, 60)} · unit ${unitsOf(st).join(" + ")} · sabuk ${belt(st.bi)}${Number(st.a) > 0 ? " · " + st.a + " th" : ""}${st.kls ? " · kelas " + s(st.kls, 12) : ""}${isKel(st) ? " · SUDAH BERHENTI dari klub" + (st.keluarTgl ? " sejak " + s(st.keluarTgl, 10) : "") : st.cuti ? " · sedang CUTI" : ""}${st.siap ? " · sudah ditandai SIAP UJIAN kenaikan sabuk" : ""}${st.sejak ? " · berlatih sejak " + s(st.sejak, 10) : ""}`);
   if (st.pct != null) L.push(`Nilai gabungan: ${Math.round(Number(st.pct) || 0)}%` + (st.sk ? " (" + Object.entries(st.sk).map(([k, v]) => `${s(k, 14)} ${Math.round(Number(v) || 0)}`).join(", ") + ")" : ""));
   if (st.note) L.push("Catatan pelatih: " + s(st.note, 300));
   if (Array.isArray(st.sabukHist) && st.sabukHist.length) L.push("Riwayat sabuk: " + st.sabukHist.slice(-6).map(h => `${belt(h.bi)} ${s(h.t || h.date, 10)}`).join(", "));
@@ -288,7 +298,7 @@ export function portalContext(raw, today) {
   L.push(`Kehadiran: ${h30.length}x dalam 30 hari terakhir, total ${hadir.length}x tercatat. Tanggal hadir terakhir: ${hadir.slice(-8).join(", ") || "-"}`);
   const start = ymOf(joinYmd(st)) || "0000-00", ymNow = ymOf(today);
   const pays = (raw.payments || []).filter(p => String(p.month) >= start && String(p.month) <= ymNow).slice(-6).map(p => `${p.month} ${p.lunas ? "lunas" : p.libur ? "libur (tidak ditagih)" : p.cuti ? "cuti (tidak ditagih)" : p.baru ? "belum mulai latihan (tidak ditagih)" : "belum"}`);
-  if (pays.length) L.push("Iuran" + (st.cuti ? " (anak sedang cuti, tidak ditagih selama cuti)" : "") + ": " + pays.join(", "));
+  if (pays.length) L.push("Iuran" + (isKel(st) ? " (anak sudah berhenti, tidak ada iuran baru; bulan sebelumnya yang belum lunas tetap tunggakan)" : st.cuti ? " (anak sedang cuti, tidak ditagih selama cuti; bulan sebelum cuti yang belum lunas tetap tunggakan)" : "") + ": " + pays.join(", "));
   const evs = (raw.evaluations || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 3)
     .map(e => `${s(e.date, 10)} oleh ${s(e.coach, 40)}: ` + Object.entries(e).filter(([k, v]) => !["id", "date", "coach"].includes(k) && (typeof v === "number" || (typeof v === "string" && v))).map(([k, v]) => `${s(k, 14)} ${s(v, 160)}`).join(", "));
   if (evs.length) L.push("Penilaian terakhir:\n- " + evs.join("\n- "));
