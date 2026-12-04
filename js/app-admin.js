@@ -837,7 +837,23 @@ const unitFee = (uName) => {
   return f > 0 ? f : RP;
 };
 const hasCustomFee = (s) => s && s.fee !== undefined && s.fee !== null && s.fee !== "" && Number(s.fee) >= 0;
-const studentFee = (s) => (hasCustomFee(s) ? Number(s.fee) : unitFee(s.unit));
+// Rincian tarif per unit (sama dengan feeParts di functions/api/_libur.js): murid 2 unit membayar iuran tiap unit.
+// Unit utama = tarif khusus murid (fee) atau tarif unitnya; unit tambahan = feeU[slug unit] (0 = gratis di unit itu) atau tarif unitnya.
+const okFeeV = (v) => v !== undefined && v !== null && v !== "" && Number(v) >= 0;
+const feeParts = (s) => {
+  const h = String((s && s.unit) || "Utama"),
+    fu = s && s.feeU && typeof s.feeU === "object" ? s.feeU : {},
+    seen = new Set([slug(h)]),
+    out = [{ u: h, fee: hasCustomFee(s) ? Number(s.fee) : unitFee(h) }];
+  (Array.isArray(s && s.unit2) ? s.unit2 : []).forEach((u) => {
+    if (!u || seen.has(slug(u))) return;
+    seen.add(slug(u));
+    out.push({ u: String(u), fee: okFeeV(fu[slug(u)]) ? Number(fu[slug(u)]) : unitFee(u) });
+  });
+  return out;
+};
+// Tarif bulanan total murid (semua unitnya)
+const studentFee = (s) => feeParts(s).reduce((t, p) => t + p.fee, 0);
 // Murid bisa ikut latihan di lebih dari satu unit: unit = unit utama (iuran, portal, ringkasan), unit2 = unit tambahan (absensi & penilaian)
 const unitsOf = (s) => {
   const h = String((s && s.unit) || "Utama");
@@ -2839,17 +2855,17 @@ V.mur = () => {
               .map((k) => `<option value="${esc(k)}">`)
               .join("")}</datalist></div>`
           : ""
-      }<div><label>${T("Usia", "Age")}</label><input id="fa" type="number" min="3" value="${f.a || ""}"></div><div><label>${T("Tanggal lahir (opsional)", "Date of birth (optional)")}</label><input id="flahir" type="date" min="1940-01-01" max="${ymd()}" value="${esc(f.lahir || "")}" title="${T("Bila diisi, usia dihitung otomatis setiap tahun", "If filled, age updates automatically every year")}"></div><div><label>${T("Sabuk", "Belt")}</label><select id="fb">${BL.map((b, i) => `<option value="${i}" ${(f.bi || 0) == i ? "selected" : ""}>${b[0]}</option>`).join("")}</select></div><div><label>${T("WhatsApp orang tua", "Parent's WhatsApp")}</label><input id="fw" type="tel" list="waList" value="${esc(f.wa || "")}"></div><div><label>${T("Tarif Iuran Khusus (Rp - opsional)", "Custom Tuition Rate (Rp - optional)")}</label><input id="ffee" type="number" min="0" step="10000" placeholder="${T("Kosong = ikut unit", "Blank = unit rate")} (${rp(unitFee(defU))})" value="${defFeeVal}"></div></div>${
+      }<div><label>${T("Usia", "Age")}</label><input id="fa" type="number" min="3" value="${f.a || ""}"></div><div><label>${T("Tanggal lahir (opsional)", "Date of birth (optional)")}</label><input id="flahir" type="date" min="1940-01-01" max="${ymd()}" value="${esc(f.lahir || "")}" title="${T("Bila diisi, usia dihitung otomatis setiap tahun", "If filled, age updates automatically every year")}"></div><div><label>${T("Sabuk", "Belt")}</label><select id="fb">${BL.map((b, i) => `<option value="${i}" ${(f.bi || 0) == i ? "selected" : ""}>${b[0]}</option>`).join("")}</select></div><div><label>${T("WhatsApp orang tua", "Parent's WhatsApp")}</label><input id="fw" type="tel" list="waList" value="${esc(f.wa || "")}"></div><div><label>${T("Tarif Iuran Khusus unit utama (Rp - opsional)", "Custom Tuition Rate, home unit (Rp - optional)")}</label><input id="ffee" type="number" min="0" step="10000" placeholder="${T("Kosong = ikut unit", "Blank = unit rate")} (${rp(unitFee(defU))})" value="${defFeeVal}"></div></div>${
         units.length > 1
           ? `<div style="margin-top:14px"><label>${T("Ikut latihan juga di unit lain (opsional)", "Also trains at another unit (optional)")}</label><div class="chips" style="margin:4px 0 2px">${units
               .filter((u) => slug(u) !== slug(defU))
               .map(
                 (u) =>
-                  `<label class="chip" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-fu2="${esc(u)}" ${(f.unit2 || []).some((x) => slug(x) === slug(u)) ? "checked" : ""}> ${esc(u)}</label>`,
+                  `<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap"><label class="chip" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-fu2="${esc(u)}" ${(f.unit2 || []).some((x) => slug(x) === slug(u)) ? "checked" : ""}> ${esc(u)}</label><input type="number" min="0" step="10000" data-fu2fee="${esc(u)}" aria-label="${T("Tarif di unit", "Rate at unit")} ${esc(u)}" title="${T("Tarif di unit ini. Kosong = tarif unit, 0 = gratis", "Rate at this unit. Blank = unit rate, 0 = free")}" placeholder="${T("Tarif", "Rate")} ${rp(unitFee(u))}" value="${f.feeU && okFeeV(f.feeU[slug(u)]) ? Number(f.feeU[slug(u)]) : ""}" style="width:150px;padding:6px 8px"></span>`,
               )
               .join(
                 "",
-              )}</div><p class="mu" style="margin:2px 0 0;font-size:12.5px">${T("Murid tampil di Absensi & Penilaian unit yang dicentang. Iuran, portal, dan ringkasan tetap ikut unit utama di atas.", "The student appears in Attendance & Evaluations of the ticked units. Tuition, portal, and summary stay with the home unit above.")}</p></div>`
+              )}</div><p class="mu" style="margin:2px 0 0;font-size:12.5px">${T("Murid tampil di Absensi & Penilaian unit yang dicentang. Iuran ditagih per unit: tarif unit utama + tarif tiap unit yang dicentang (kotak tarif kosong = tarif unit itu, isi 0 bila gratis di unit itu). Libur satu unit hanya menghapus iuran unit itu.", "The student appears in Attendance & Evaluations of the ticked units. Tuition is billed per unit: home unit rate + the rate of each ticked unit (blank = that unit's rate, 0 = free at that unit). A break at one unit only removes that unit's fee.")}</p></div>`
           : ""
       }<h3 style="margin:16px 0 6px">${T("Nilai keterampilan dasar / manual (0–100, 50 = otomatis ikut penilaian kelas)", "Base / manual skill ratings (0–100, 50 = auto-sync with class evaluations)")}</h3><div class="f">${SK.map((k) => `<div><label>${skLabel(k)}</label><input data-sk="${k}" type="number" min="0" max="100" value="${(f._rawSk || f.sk || {})[k] ?? 50}"></div>`).join("")}</div><div style="margin-top:14px"><label>${T("Catatan pelatih", "Coach's note")}</label><textarea id="fo" rows="3">${esc(f._note == T("Belum ada catatan.", "No notes yet.") ? "" : f._note || "")}</textarea></div><label class="tg" style="margin-top:10px"><input type="checkbox" id="fc" ${f.cuti ? "checked" : ""}> <b>${T("Sedang Cuti", "On Leave")}</b> (${T("nonaktif sementara — dikecualikan dari absensi, penilaian, dan iuran bulanan", "temporarily inactive — excluded from attendance, evaluations, and monthly tuition")})</label><div class="f" style="margin:6px 0 10px"><div><label>${T("Alasan Cuti (opsional)", "Leave Reason (optional)")}</label><input id="fck" type="text" placeholder="${T("Contoh: Fokus ujian sekolah", "Example: School exams")}" value="${esc(f.cutiKet || "")}"></div><div><label>${T("Cuti sampai (opsional, untuk pengingat)", "Leave until (optional, for a reminder)")}</label><input id="fcs" type="date" value="${esc(f.cutiSampai || "")}"></div></div><label class="tg"><input type="checkbox" id="ff" ${f.foto ? "checked" : ""}> ${T("Orang tua mengizinkan foto dan video murid dipublikasikan (UU PDP)", "Parents consent to publishing student photos and videos")}${f.fotoTgl ? ` · <span class="pill">${T("Disetujui:", "Approved:")} ${esc(f.fotoTgl)}</span>` : ""}</label><p><button class="btn" data-a="save">${T("Simpan", "Save")}</button> <button class="btn ghost" data-a="cancel">${T("Batal", "Cancel")}</button></p></div>`
     : "";
@@ -2860,7 +2876,7 @@ V.mur = () => {
   const activeListHtml = act
     .map((s) => {
       const sibs = getSiblings(s);
-      return `<div class="row" data-srow="1" data-name="${esc(s._n.toLowerCase())}" data-kls="${esc(s.kls || "")}" data-bi="${s.bi}" style="flex-wrap:wrap">${pickBox(s, "cuti")}<span style="flex:1 1 0;min-width:0"><span class="dot" style="background:${s.c}"></span><b><button type="button" class="lnk" data-lid="${s.id}" title="${T("Lihat laporan murid", "View student report")}">${s.n}</button></b> ${unitPills(s)}${liburPill(s)} ${s.gender ? `<span class="pill">${isEN() ? (s.gender === "Laki-laki" ? "M" : "F") : s.gender === "Laki-laki" ? "L" : "P"}</span>` : ""} ${sibs.length ? `<span class="pill ok" title="${T("Saudara", "Siblings")}: ${esc(sibs.map((x) => x._n).join(", "))}">👨‍👩‍👧‍👦 ${T("Saudara", "Siblings")}: ${sibs.map((x) => esc(x._n)).join(", ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${rp(s.fee)}/${T("bln", "mo")}</span>` : ""} <span class="mu">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.a || "?"} ${T("th", "yrs")} · ${s.b}${s.foto ? (s.fotoTgl ? " · " + T("izin foto", "photo consent") + " (" + esc(s.fotoTgl) + ")" : " · " + T("izin foto", "photo consent")) : " · " + T("foto belum diizinkan", "no photo consent")}</span></span>${pickMode ? "" : rowActs(s)}</div>`;
+      return `<div class="row" data-srow="1" data-name="${esc(s._n.toLowerCase())}" data-kls="${esc(s.kls || "")}" data-bi="${s.bi}" style="flex-wrap:wrap">${pickBox(s, "cuti")}<span style="flex:1 1 0;min-width:0"><span class="dot" style="background:${s.c}"></span><b><button type="button" class="lnk" data-lid="${s.id}" title="${T("Lihat laporan murid", "View student report")}">${s.n}</button></b> ${unitPills(s)}${liburPill(s)} ${s.gender ? `<span class="pill">${isEN() ? (s.gender === "Laki-laki" ? "M" : "F") : s.gender === "Laki-laki" ? "L" : "P"}</span>` : ""} ${sibs.length ? `<span class="pill ok" title="${T("Saudara", "Siblings")}: ${esc(sibs.map((x) => x._n).join(", "))}">👨‍👩‍👧‍👦 ${T("Saudara", "Siblings")}: ${sibs.map((x) => esc(x._n)).join(", ")}</span>` : ""} ${feeParts(s).length > 1 ? `<span class="pill" title="${T("Iuran per unit", "Fee per unit")}">${feeParts(s).map((p) => rp(p.fee)).join(" + ")}/${T("bln", "mo")}</span>` : hasCustomFee(s) ? `<span class="pill">${rp(s.fee)}/${T("bln", "mo")}</span>` : ""} <span class="mu">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.a || "?"} ${T("th", "yrs")} · ${s.b}${s.foto ? (s.fotoTgl ? " · " + T("izin foto", "photo consent") + " (" + esc(s.fotoTgl) + ")" : " · " + T("izin foto", "photo consent")) : " · " + T("foto belum diizinkan", "no photo consent")}</span></span>${pickMode ? "" : rowActs(s)}</div>`;
     })
     .join("");
   const cutiListHtml = cuti
@@ -3074,7 +3090,7 @@ const iuranMode = () => {
   return d && d.mode === "prorata" ? "prorata" : "separuh";
 };
 // Rincian iuran murid s di bulan m: {amt, full, off, days, why}
-const iurOf = (s, m) => iuranBulan(Um, s, m, studentFee(s), iuranMode());
+const iurOf = (s, m) => iuranBulan(Um, s, m, feeParts(s), iuranMode());
 // Yang ditagih bulan m (sudah dipotong cuti/libur)
 const dueOf = (s, m) => iurOf(s, m).amt;
 // Uang yang masuk dari murid yang ditandai lunas: tagihan bulan itu (tarif penuh bila ditandai lunas walau bebas iuran)
@@ -3104,9 +3120,16 @@ const iurRuleBox = () => {
   )}<p class="mu" style="margin:0;font-size:12.5px">${T("Berlaku untuk daftar iuran, tunggakan, rekap, Portal Orang Tua, dan Tanya Dojang.", "Applies to the tuition list, arrears, recap, Parent Portal and Ask Dojang.")}</p></div></details>`;
 };
 // Label potongan pro-rata, mis. "pro-rata 21/31 hari" ("" bila tidak dipotong sebagian)
+// Murid beberapa unit: per unit yang dipotong, mis. "Chevalier PIK 2 libur" atau "Terazza 21/31 hari".
 const proLbl = (s, m) => {
-  const r = iurOf(s, m);
-  return r.why === "prorata" ? T("pro-rata " + (r.days - r.off) + "/" + r.days + " hari", "pro-rated " + (r.days - r.off) + "/" + r.days + " days") : "";
+  const r = iurOf(s, m),
+    pr = (x) => T("pro-rata " + (x.days - x.off) + "/" + x.days + " hari", "pro-rated " + (x.days - x.off) + "/" + x.days + " days");
+  if (r.why !== "prorata") return "";
+  if (!r.parts) return pr(r);
+  return r.parts
+    .filter((p) => p.why)
+    .map((p) => p.u + " " + (p.why === "libur" ? T("libur", "on break") : p.why === "cuti" ? T("cuti", "on leave") : pr(p)))
+    .join(", ");
 };
 // ==IURAN-END==
 // ==ATTCALC-START== (diuji oleh tests/libur.test.js)
@@ -3619,7 +3642,7 @@ V.iur = () => {
                 remBtn = `<span class="pill" style="margin-right:6px">${T("Digabung ke 1 WA", "Merged into 1 WA")}</span>`;
               }
             }
-            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span>${liburPill(s)} ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
+            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span>${liburPill(s)} ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${feeParts(s).length > 1 ? `<span class="pill" title="${T("Iuran per unit", "Fee per unit")}">${feeParts(s).map((p) => esc(p.u) + " " + rp(p.fee)).join(" + ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
           })
           .join(
             "",
@@ -5294,6 +5317,14 @@ document.addEventListener("click", async (e) => {
             ? ed.unit2
             : []
       ).filter((u) => slug(u) !== slug(uName));
+      // tarif khusus per unit tambahan (kosong = tarif unit); tanpa kotak di layar: pertahankan yang lama
+      const _f2 = [...document.querySelectorAll("[data-fu2fee]")],
+        feeU = {};
+      unit2.forEach((u) => {
+        const el = _f2.find((i) => slug(i.dataset.fu2fee) === slug(u)),
+          val = el ? el.value : ed.feeU && okFeeV(ed.feeU[slug(u)]) ? String(ed.feeU[slug(u)]) : "";
+        if (val !== "" && Number(val) >= 0) feeU[slug(u)] = Number(val);
+      });
       const kls = document.getElementById("fkls") ? v("fkls").slice(0, 20) : String(ed.kls || "");
       const o = {
         n: v("fn"),
@@ -5303,6 +5334,7 @@ document.addEventListener("click", async (e) => {
         unit2,
         kls,
         fee: customFee,
+        feeU,
         a: ageOf(lahir, +v("fa") || 0),
         lahir,
         v: 2,

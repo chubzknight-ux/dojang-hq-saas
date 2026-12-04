@@ -21,7 +21,7 @@ import * as allApi from "./all.js";
 import * as staffApi from "./staff.js";
 import * as portalApi from "./portal.js";
 import { llmChat, chatProvider } from "./_llm.js";
-import { liburOn, inCuti, iuranBulan, iuranMode } from "./_libur.js";
+import { liburOn, inCuti, iuranBulan, iuranMode, feeParts } from "./_libur.js";
 import { helpText, searchHelp } from "./_help.js";
 
 const BELTS = ["Putih", "Kuning", "Kuning strip", "Hijau", "Hijau strip", "Biru", "Biru strip", "Merah", "Merah strip 1", "Merah strip 2", "Hitam"];
@@ -113,7 +113,8 @@ export function clubContext(role, raw, today) {
     if (st.cuti) parts.push("CUTI" + (st.cutiKet ? " (" + s(st.cutiKet, 60) + ")" : ""));
     if (showPay && !st.cuti) {
       parts.push(x.owed.length ? "belum bayar: " + x.owed.join(", ") : "iuran lunas");
-      if (st.fee) parts.push("tarif Rp" + Number(st.fee).toLocaleString("id-ID"));
+      const fp = feeParts(st, d.units || []);
+      if (st.fee || fp.length > 1) parts.push("tarif " + fp.map(p => (fp.length > 1 ? s(p.u, 40) + " " : "") + "Rp" + p.fee.toLocaleString("id-ID")).join(" + ") + "/bulan");
     }
     if (st.note) parts.push("catatan: " + s(st.note, 120));
     L.push("- " + parts.join(" · "));
@@ -134,7 +135,8 @@ export function clubFacts(role, raw, today) {
   const attendance = d.attendance || [], payments = d.payments || [], evaluations = d.evaluations || [], peng = d.pengumuman || [];
   const mode = iuranMode((d.settings || []).find(x => x && x.id === "iuran"));
   // bulan yang bebas iuran penuh (libur dicentang / cuti, sesuai aturan klub) tidak dihitung tunggakan
-  const freeM = (st, m) => { const w = iuranBulan(peng, st, m, 1, mode).why; return w === "libur" || w === "cuti"; };
+  // murid 2 unit: bebas penuh hanya bila iuran semua unitnya hilang (libur satu unit tidak membebaskan unit lain)
+  const freeM = (st, m) => { const w = iuranBulan(peng, st, m, feeParts(st, d.units || []), mode).why; return w === "libur" || w === "cuti"; };
   const from30 = addDays(today, -30), ym = ymOf(today);
   // kehadiran 30 hari terakhir: sesi = tanggal ada murid unit itu yang hadir
   const unitOfId = new Map(students.map(st => [String(st.id), unitsOf(st)]));

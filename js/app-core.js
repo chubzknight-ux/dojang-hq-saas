@@ -403,7 +403,8 @@ const liburSkipFor = (list) => {
 //  - "prorata": iuran dipotong sebanding jumlah hari cuti + hari libur (hanya bulan yang dicentang di pengumuman libur),
 //    dibulatkan ke Rp 1.000 terdekat. Seluruh bulan cuti/libur = bebas iuran.
 const daysInM = (m) => new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate();
-const feeOffDays = (list, s, m) => {
+// unit: unit yang dihitung (bawaan unit utama murid); libur unit lain tidak memotong iuran unit ini
+const feeOffDays = (list, s, m, unit) => {
   const days = daysInM(m),
     a = m + "-01",
     b = m + "-" + String(days).padStart(2, "0"),
@@ -416,24 +417,43 @@ const feeOffDays = (list, s, m) => {
   };
   cutiRanges(s).forEach((r) => add(cuti, r.dari, r.sampai));
   liburOf(list).forEach((u) => {
-    if (Array.isArray(u.bebasIuran) && u.bebasIuran.indexOf(m) >= 0 && (!u.unit || unitEq(u.unit, (s && s.unit) || "Utama")))
+    if (Array.isArray(u.bebasIuran) && u.bebasIuran.indexOf(m) >= 0 && (!u.unit || unitEq(u.unit, (unit != null ? unit : s && s.unit) || "Utama")))
       add(lib, u.liburDari, u.liburSampai);
   });
   const off = new Set([...cuti, ...lib]).size;
   return { days, off, cuti: cuti.size, libur: lib.size };
 };
 // {amt: yang ditagih, full: tarif penuh, off: hari dipotong, days, why: "" | "libur" | "cuti" (bebas penuh) | "prorata" (sebagian)}
-const iuranBulan = (list, s, m, fee, mode) => {
+const iurUnit = (list, s, m, fee, mode, unit) => {
   const full = Math.max(0, Number(fee) || 0);
   if (mode === "prorata") {
-    const o = feeOffDays(list, s, m);
+    const o = feeOffDays(list, s, m, unit);
     if (!o.off) return { amt: full, full, off: 0, days: o.days, why: "" };
     if (o.off >= o.days) return { amt: 0, full, off: o.off, days: o.days, why: o.cuti ? "cuti" : "libur" };
     const amt = full ? Math.max(1000, Math.round((full * (o.days - o.off)) / o.days / 1000) * 1000) : 0;
     return { amt: Math.min(full, amt), full, off: o.off, days: o.days, why: "prorata" };
   }
-  const why = bebasIuran(list, s && s.unit, m) ? "libur" : cutiMonth(s, m) ? "cuti" : "";
+  const why = bebasIuran(list, unit, m) ? "libur" : cutiMonth(s, m) ? "cuti" : "";
   return { amt: why ? 0 : full, full, off: 0, days: daysInM(m), why };
+};
+// fee: angka (satu tarif, unit utama) atau rincian per unit [{u, fee}] dari feeParts: murid 2 unit membayar
+// iuran tiap unit, dan libur unit A hanya menghapus / memotong iuran unit A. parts = rincian per unit (murid >1 unit).
+const iuranBulan = (list, s, m, fee, mode) => {
+  if (!Array.isArray(fee)) return iurUnit(list, s, m, fee, mode, s && s.unit);
+  if (fee.length < 2) return iurUnit(list, s, m, fee[0] ? fee[0].fee : 0, mode, fee[0] ? fee[0].u : s && s.unit);
+  const parts = fee.map((p) => ({ u: p.u, ...iurUnit(list, s, m, p.fee, mode, p.u) }));
+  const amt = parts.reduce((t, p) => t + p.amt, 0),
+    full = parts.reduce((t, p) => t + p.full, 0),
+    cut = parts.filter((p) => p.why);
+  const why =
+    !cut.length || amt === full
+      ? ""
+      : amt === 0 && parts.every((p) => p.why || !p.full)
+        ? cut.every((p) => p.why === "cuti")
+          ? "cuti"
+          : "libur"
+        : "prorata";
+  return { amt, full, off: Math.max(...parts.map((p) => p.off)), days: daysInM(m), why, parts };
 };
 // ==LIBUR-END==
 // Riwayat kenaikan sabuk (dicatat sejak fitur ini ada): [{bi, t:"YYYY-MM-DD"}]

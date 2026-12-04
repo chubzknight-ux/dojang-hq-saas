@@ -1,6 +1,6 @@
 import { J, clubRows, authenticate, getDoc } from "./_auth.js";
 import { clubInfo, hitLimit, ageOf, wibToday } from "./staff.js";
-import { liburOf, bebasIuran, attSessions, unitsOf, iuranBulan, iuranMode, feeOf } from "./_libur.js";
+import { liburOf, bebasIuran, attSessions, unitsOf, iuranBulan, iuranMode, feeParts } from "./_libur.js";
 
 // ===== Pengaman Portal Orang Tua =====
 // Orang tua membuka tautan lalu mengetik NAMA ANAK sekali per perangkat. Server lalu memberi token bertanda tangan
@@ -140,9 +140,9 @@ export async function onRequestGet({ request, env }) {
   const rows = await clubRows(env, clubId, ["students", "attendance", "payments", "evaluations", "classes", "pengumuman", "tc", "tc_absen", "units"]);
   const by = c => rows.filter(r => r.coll === c).map(r => ({ id: r.id, ...r.d }));
   const students = by("students"), attendance = by("attendance"), payments = by("payments"), evaluations = by("evaluations"), classes = by("classes"), pengumuman = by("pengumuman"), tcs = by("tc"), tcAbs = by("tc_absen"), units = by("units");
-  // aturan iuran klub (separuh bulan / pro-rata) dan tarif anak ini (tarif khusus, atau tarif unitnya)
+  // aturan iuran klub (separuh bulan / pro-rata) dan tarif anak ini per unit (2 unit = iuran 2 unit)
   const setIur = await getDoc(env, clubId, "settings", "iuran");
-  const mode = iuranMode(setIur && setIur.data), fee = feeOf(st, units);
+  const mode = iuranMode(setIur && setIur.data), fee = feeParts(st, units);
   const iurOf = ym => iuranBulan(pengumuman, st, ym, fee, mode);
 
   const sid = String(st.id).trim();
@@ -176,7 +176,8 @@ export async function onRequestGet({ request, env }) {
   });
   // iuran bulan ini (WIB) untuk kartu status di portal
   const ymNow = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 7), rNow = iurOf(ymNow);
-  const iuran = { ym: ymNow, mode, full: rNow.full, amt: rNow.amt, why: rNow.why, off: rNow.off, days: rNow.days };
+  const iuran = { ym: ymNow, mode, full: rNow.full, amt: rNow.amt, why: rNow.why, off: rNow.off, days: rNow.days,
+    ...(fee.length > 1 ? { parts: (rNow.parts || []).map(p => ({ u: p.u, full: p.full, amt: p.amt, why: p.why, off: p.off, days: p.days })) } : {}) };
 
   const fk = fKey(st);
   const siblings = fk

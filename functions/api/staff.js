@@ -300,7 +300,7 @@ export async function onRequestGet({ request, env }) {
   for (const { coll, id, d } of rows) {
     if (coll === "students") {
       if (scope && !scope.ids.has(id)) continue;
-      delete d.wa; delete d.fee; delete d.paidMonths;
+      delete d.wa; delete d.fee; delete d.feeU; delete d.paidMonths;
       out.students.push({ id, ...d });
     } else if (coll === "attendance") {
       if (scope) {
@@ -325,7 +325,7 @@ export async function onRequestGet({ request, env }) {
       out.classes.push({ id, ...d });
     } else if (coll === "units") {
       if (scope && !scope.units.has(unitKey(d.name || id))) continue;
-      delete d.fee;
+      delete d.fee; delete d.feeU;
       out.units.push({ id, ...d });
     } else if (coll === "coaches") {
       delete d.wa; delete d.ratingSummary;

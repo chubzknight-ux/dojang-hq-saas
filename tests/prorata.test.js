@@ -18,7 +18,7 @@ const block = (a, b) => {
 function client(cache = {}, Um = [], fee = 300000) {
   const code = block("==LIBUR-START==", "==LIBUR-END==") + "\n" + block("==IURAN-START==", "==IURAN-END==") +
     "\n;({ iuranBulan, feeOffDays, iuranMode, iurOf, dueOf, paidAmt, noFee, proLbl })";
-  const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x), __cache: cache, Um, studentFee: () => fee, ROLE: "owner" });
+  const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x), __cache: cache, Um, studentFee: () => fee, feeParts: (s) => [{ u: (s && s.unit) || "Utama", fee }], ROLE: "owner" });
   return vm.runInContext(code, ctx);
 }
 const server = () => import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "_libur.js")).href);
@@ -145,4 +145,74 @@ test("chatbot admin: aturan pro-rata — bulan yang hanya dipotong sebagian teta
   const owed = (mode) => Object.fromEntries(chat.clubFacts("admin", raw(mode), "2026-12-03").list.map((x) => [x.id, x.owed]));
   assert.deepEqual(owed(""), { a: ["2026-11"], b: ["2026-10"] }, "separuh: Bima cuti 20/30 hari → November bebas");
   assert.deepEqual(owed("prorata"), { a: ["2026-11"], b: ["2026-10", "2026-11"] }, "pro-rata: November Bima dipotong, tetap ditagih");
+});
+
+// Murid 2 unit (mis. Terazza + Chevalier PIK 2): iuran tiap unit, libur satu unit hanya menghapus / memotong iuran unit itu
+const TWO = [{ u: "Terazza", fee: 300000 }, { u: "Chevalier PIK 2", fee: 250000 }];
+const libCv = { libur: true, liburDari: "2026-12-01", liburSampai: "2026-12-31", unit: "Chevalier PIK 2", bebasIuran: ["2026-12"] };
+const libCvHalf = { libur: true, liburDari: "2026-12-22", liburSampai: "2026-12-31", unit: "chevalier pik 2 ", bebasIuran: ["2026-12"] };
+const libAllDec = { libur: true, liburDari: "2026-12-01", liburSampai: "2026-12-31", unit: "", bebasIuran: ["2026-12"] };
+const MULTI = [
+  // [nama, murid, pengumuman, rincian tarif]
+  ["2 unit tanpa libur", { unit: "Terazza", unit2: ["Chevalier PIK 2"] }, [], TWO],
+  ["Chevalier libur sebulan", { unit: "Terazza", unit2: ["Chevalier PIK 2"] }, [libCv], TWO],
+  ["Chevalier libur 10 hari", { unit: "Terazza", unit2: ["Chevalier PIK 2"] }, [libCvHalf], TWO],
+  ["semua unit libur", { unit: "Terazza", unit2: ["Chevalier PIK 2"] }, [libAllDec], TWO],
+  ["cuti sebulan", { unit: "Terazza", unit2: ["Chevalier PIK 2"], cutiHist: [{ dari: "2026-11-20", sampai: "2027-01-05" }] }, [], TWO],
+  ["Chevalier gratis (tarif 0), Chevalier libur", { unit: "Terazza", unit2: ["Chevalier PIK 2"] }, [libCv], [TWO[0], { ...TWO[1], fee: 0 }]],
+];
+
+test("2 unit: iuran tiap unit, libur satu unit hanya menghapus iuran unit itu", () => {
+  const c = client();
+  const r = (i, mode) => plain(c.iuranBulan(MULTI[i][2], MULTI[i][1], "2026-12", MULTI[i][3], mode));
+  for (const mode of ["separuh", "prorata"]) {
+    assert.deepEqual([r(0, mode).amt, r(0, mode).full, r(0, mode).why], [550000, 550000, ""], mode + ": 2x iuran");
+    assert.deepEqual([r(1, mode).amt, r(1, mode).why], [300000, "prorata"], mode + ": Chevalier libur → bayar Terazza saja");
+    assert.deepEqual([r(3, mode).amt, r(3, mode).why], [0, "libur"], mode + ": semua unit libur → bebas");
+    assert.deepEqual([r(4, mode).amt, r(4, mode).why], [0, "cuti"], mode + ": cuti sebulan → bebas");
+    assert.deepEqual([r(5, mode).amt, r(5, mode).why], [300000, ""], mode + ": unit gratis yang libur tidak mengubah apa-apa");
+  }
+  assert.equal(r(2, "separuh").amt, 300000, "separuh: bulan dicentang di libur Chevalier → iuran Chevalier bebas");
+  assert.equal(r(2, "prorata").amt, 300000 + Math.round(250000 * 21 / 31 / 1000) * 1000, "pro-rata: Chevalier dipotong 10/31 hari, Terazza penuh");
+  assert.deepEqual(r(2, "prorata").parts.map((p) => [p.u, p.why]), [["Terazza", ""], ["Chevalier PIK 2", "prorata"]]);
+});
+
+test("2 unit: klien dan server menghitung sama", async () => {
+  const c = client(), sv = await server();
+  for (const mode of ["separuh", "prorata"])
+    for (const [nm, st, list, parts] of MULTI)
+      assert.deepEqual(plain(c.iuranBulan(list, st, "2026-12", parts, mode)), plain(sv.iuranBulan(list, st, "2026-12", parts, mode)), mode + ": " + nm);
+});
+
+test("2 unit: rincian tarif server (tarif unit, tarif khusus unit utama, tarif khusus per unit tambahan)", async () => {
+  const sv = await server();
+  const units = [{ name: "Terazza", fee: 300000 }, { id: "chevalier-pik-2", name: "Chevalier PIK 2", fee: 250000 }];
+  assert.deepEqual(sv.feeParts({ unit: "Terazza", unit2: ["Chevalier PIK 2"] }, units), TWO);
+  assert.equal(sv.feeOf({ unit: "Terazza", unit2: ["Chevalier PIK 2"] }, units), 550000, "2 unit = 2x iuran");
+  assert.deepEqual(sv.feeParts({ unit: "Terazza", unit2: ["Chevalier PIK 2"], fee: 200000, feeU: { "chevalier-pik-2": 0 } }, units),
+    [{ u: "Terazza", fee: 200000 }, { u: "Chevalier PIK 2", fee: 0 }], "tarif khusus (mis. gratis di unit kedua)");
+  assert.equal(sv.feeOf({ unit: "Terazza", unit2: ["terazza"] }, units), 300000, "unit tambahan sama dengan unit utama tidak dihitung dua kali");
+});
+
+test("portal & chatbot: murid 2 unit, libur Chevalier dicentang → hanya bayar Terazza; tidak dianggap bebas", opt, async () => {
+  const { call, login } = await world();
+  const G = await login("garuda", "pin-garuda-1", "1.1.1.1");
+  const ym = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7);
+  const days = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+  const put = async (coll, id, body) => assert.equal((await call("PUT", "/api/docs/" + coll + "/" + id, { headers: G, body })).status, 200, coll + "/" + id);
+  await put("units", "terazza", { name: "Terazza", fee: 300000 });
+  await put("units", "chevalier-pik-2", { name: "Chevalier PIK 2", fee: 250000 });
+  await put("students", "ed", { n: "Edbert Valentine", unit: "Terazza", unit2: ["Chevalier PIK 2"] });
+  await put("pengumuman", "lib", { judul: "Libur", libur: true, unit: "Chevalier PIK 2", liburDari: ym + "-01", liburSampai: ym + "-" + days, mulai: ym + "-01", sampai: ym + "-" + days, bebasIuran: [ym] });
+  await put("payments", ym, { ids: {} });
+  const r = await call("GET", "/api/portal?id=ed", { headers: G });
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.iuran.full, r.body.iuran.amt, r.body.iuran.why], [550000, 300000, "prorata"]);
+  assert.deepEqual(r.body.iuran.parts.map((p) => [p.u, p.amt, p.why]), [["Terazza", 300000, ""], ["Chevalier PIK 2", 0, "libur"]]);
+  const pm = r.body.payments.find((p) => p.month === ym);
+  assert.deepEqual([pm.lunas, pm.amt, !!pm.libur], [false, 300000, false], "bulan ini tetap ditagih Terazza");
+  const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
+  const raw = { data: { students: [{ id: "ed", n: "Edbert", unit: "Terazza", unit2: ["Chevalier PIK 2"], sejak: "2026-01-01" }], attendance: [], payments: [{ id: "2026-12", ids: {} }],
+    pengumuman: [libCv], units: [{ name: "Terazza", fee: 300000 }, { name: "Chevalier PIK 2", fee: 250000 }], settings: [] } };
+  assert.deepEqual(chat.clubFacts("admin", raw, "2026-12-10").list[0].owed, ["2026-12"], "libur Chevalier tidak membebaskan iuran Terazza");
 });
