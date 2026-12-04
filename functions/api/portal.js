@@ -143,7 +143,7 @@ export async function onRequestGet({ request, env }) {
   // aturan iuran klub (separuh bulan / pro-rata) dan tarif anak ini per unit (2 unit = iuran 2 unit)
   const setIur = await getDoc(env, clubId, "settings", "iuran");
   const mode = iuranMode(setIur && setIur.data), fee = feeParts(st, units);
-  const iurOf = ym => iuranBulan(pengumuman, st, ym, fee, mode);
+  const iurOf = ym => iuranBulan(pengumuman, st, ym, feeParts(st, units, ym), mode);
 
   const sid = String(st.id).trim();
   const sidLow = sid.toLowerCase();
@@ -172,7 +172,7 @@ export async function onRequestGet({ request, env }) {
   const normalizedPayments = [...payMap.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([ym, lunas]) => {
     if (lunas || !/^\d{4}-\d{2}$/.test(ym)) return { id: ym, month: ym, lunas };
     const r = iurOf(ym);
-    return { id: ym, month: ym, lunas, amt: r.amt, ...(r.why === "libur" ? { libur: true } : r.why === "cuti" ? { cuti: true } : r.why === "prorata" ? { prorata: true } : {}) };
+    return { id: ym, month: ym, lunas, amt: r.amt, ...(r.why === "libur" ? { libur: true } : r.why === "cuti" ? { cuti: true } : r.why === "baru" ? { baru: true } : r.why === "prorata" ? { prorata: true } : {}) };
   });
   // iuran bulan ini (WIB) untuk kartu status di portal
   const ymNow = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 7), rNow = iurOf(ymNow);
@@ -185,7 +185,7 @@ export async function onRequestGet({ request, env }) {
     : [];
 
   // hanya data yang ditampilkan di portal orang tua (tanpa nomor WA & data internal lain)
-  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "cutiSampai", "cutiHist", "sejak", "sk", "siap", "pct", "note", "sabukHist"];
+  const SHOW = ["id", "n", "a", "bi", "v", "unit", "unit2", "kls", "gender", "ortu", "fee", "cuti", "cutiKet", "cutiTgl", "cutiSampai", "cutiHist", "sejak", "masuk", "daftar", "sk", "siap", "pct", "note", "sabukHist"];
   const student = {};
   for (const k of SHOW) if (st[k] !== undefined) student[k] = st[k];
   if (st.lahir) student.a = ageOf(st.lahir, st.a);      // usia ikut bertambah tiap tahun (tanggal lahir sendiri tidak dikirim)

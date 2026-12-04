@@ -15,10 +15,10 @@ const block = (a, b) => {
   assert.ok(i >= 0 && j > i, "blok " + a + " ditemukan");
   return src.slice(i, j).replace(/^[^\n]*\n/, "");
 };
-function client(cache = {}, Um = [], fee = 300000) {
+function client(cache = {}, Um = [], fee = 300000, extra = {}) {
   const code = block("==LIBUR-START==", "==LIBUR-END==") + "\n" + block("==IURAN-START==", "==IURAN-END==") +
-    "\n;({ iuranBulan, feeOffDays, iuranMode, iurOf, dueOf, paidAmt, noFee, proLbl })";
-  const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x), __cache: cache, Um, studentFee: () => fee, feeParts: (s) => [{ u: (s && s.unit) || "Utama", fee }], ROLE: "owner" });
+    "\n;({ iuranBulan, feeOffDays, iuranMode, iurOf, dueOf, paidAmt, paidSnap, noFee, proLbl, feeAt })";
+  const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x), __cache: cache, Um, studentFee: () => fee, feeParts: (s) => [{ u: (s && s.unit) || "Utama", fee }], ROLE: "owner", ...extra });
   return vm.runInContext(code, ctx);
 }
 const server = () => import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "_libur.js")).href);
@@ -133,8 +133,8 @@ test("chatbot admin: aturan pro-rata — bulan yang hanya dipotong sebagian teta
   const raw = (mode) => ({
     data: {
       students: [
-        { id: "a", n: "Andi", unit: "A", sejak: "2026-09-01", cutiHist: [{ dari: "2026-10-01", sampai: "2026-10-31" }] },
-        { id: "b", n: "Bima", unit: "A", sejak: "2026-09-01", cutiHist: [{ dari: "2026-11-01", sampai: "2026-11-20" }] },
+        { id: "a", n: "Andi", unit: "A", daftar: "2026-09-01", cutiHist: [{ dari: "2026-10-01", sampai: "2026-10-31" }] },
+        { id: "b", n: "Bima", unit: "A", daftar: "2026-09-01", cutiHist: [{ dari: "2026-11-01", sampai: "2026-11-20" }] },
       ],
       attendance: [],
       payments: [{ id: "2026-10", ids: {} }, { id: "2026-11", ids: {} }, { id: "2026-12", ids: { a: true, b: true } }],
@@ -212,7 +212,76 @@ test("portal & chatbot: murid 2 unit, libur Chevalier dicentang → hanya bayar 
   const pm = r.body.payments.find((p) => p.month === ym);
   assert.deepEqual([pm.lunas, pm.amt, !!pm.libur], [false, 300000, false], "bulan ini tetap ditagih Terazza");
   const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
-  const raw = { data: { students: [{ id: "ed", n: "Edbert", unit: "Terazza", unit2: ["Chevalier PIK 2"], sejak: "2026-01-01" }], attendance: [], payments: [{ id: "2026-12", ids: {} }],
+  const raw = { data: { students: [{ id: "ed", n: "Edbert", unit: "Terazza", unit2: ["Chevalier PIK 2"], daftar: "2026-01-01" }], attendance: [], payments: [{ id: "2026-12", ids: {} }],
     pengumuman: [libCv], units: [{ name: "Terazza", fee: 300000 }, { name: "Chevalier PIK 2", fee: 250000 }], settings: [] } };
   assert.deepEqual(chat.clubFacts("admin", raw, "2026-12-10").list[0].owed, ["2026-12"], "libur Chevalier tidak membebaskan iuran Terazza");
+});
+
+// Murid baru (isian Mulai latihan = masuk): bulan pertama ikut aturan klub
+const BARU = [
+  ["masuk 20 Des (19 dari 31 hari belum latihan)", { unit: "A", masuk: "2026-12-20" }, "2026-12"],
+  ["masuk 16 Nov (15 dari 30 hari)", { unit: "A", masuk: "2026-11-16" }, "2026-11"],
+  ["masuk 10 Nov", { unit: "A", masuk: "2026-11-10" }, "2026-11"],
+  ["bulan sebelum masuk", { unit: "A", masuk: "2027-01-05" }, "2026-12"],
+  ["masuk tanggal 1", { unit: "A", masuk: "2026-12-01" }, "2026-12"],
+  ["masuk 20 Des + 2 unit", { unit: "A", unit2: ["B"], masuk: "2026-12-20" }, "2026-12", [{ u: "A", fee: 310000 }, { u: "B", fee: 155000 }]],
+];
+test("murid baru: bulan pertama ikut aturan klub (pro-rata per hari / separuh bulan)", async () => {
+  const c = client(), sv = await server();
+  const r = (i, mode) => plain(c.iuranBulan([], BARU[i][1], BARU[i][2], BARU[i][3] || 310000, mode));
+  assert.deepEqual([r(0, "prorata").amt, r(0, "prorata").why], [Math.round(310000 * 12 / 31 / 1000) * 1000, "prorata"], "pro-rata 12/31 hari");
+  assert.deepEqual([r(1, "separuh").amt, r(1, "separuh").why], [0, "baru"], "separuh: masuk setelah pertengahan → gratis");
+  assert.deepEqual([r(2, "separuh").amt, r(2, "separuh").why], [310000, ""], "separuh: masuk sebelum pertengahan → penuh");
+  for (const mode of ["separuh", "prorata"]) {
+    assert.deepEqual([r(3, mode).amt, r(3, mode).why], [0, "baru"], mode + ": belum masuk");
+    assert.deepEqual([r(4, mode).amt, r(4, mode).why], [310000, ""], mode + ": masuk tanggal 1 = penuh");
+    for (const [nm, st, m, parts] of BARU)
+      assert.deepEqual(plain(c.iuranBulan([], st, m, parts || 310000, mode)), plain(sv.iuranBulan([], st, m, parts || 310000, mode)), mode + ": " + nm);
+  }
+  assert.equal(c.noFee({ unit: "A", masuk: "2027-01-05" }, "2026-12"), "baru");
+});
+
+test("tarif naik: bulan lama tetap tarif lama (riwayat tarif unit), klien = server", async () => {
+  const c = client(), sv = await server();
+  const u = { name: "Terazza", fee: 350000, feeHist: [{ dari: "0000-00", fee: 300000 }, { dari: "2027-01", fee: 350000 }] };
+  for (const [m, f] of [["2026-11", 300000], ["2026-12", 300000], ["2027-01", 350000], ["2027-06", 350000], ["", 350000]]) {
+    assert.equal(c.feeAt(u, m), f, "klien " + m);
+    assert.equal(sv.feeAt(u, m), f, "server " + m);
+  }
+  assert.equal(sv.feeOf({ unit: "Terazza" }, [u], "2026-12"), 300000);
+  assert.equal(sv.feeOf({ unit: "Terazza" }, [u], "2027-02"), 350000);
+  assert.equal(c.feeAt({ fee: 250000 }, "2026-12"), 250000, "tanpa riwayat: tarif sekarang");
+});
+
+test("lunas: nominal yang disimpan saat dicentang dipakai (tarif naik tidak mengubah bulan lama), per unit", () => {
+  const st = { id: "ed", unit: "Terazza", unit2: ["Chevalier PIK 2"] };
+  const P = [{ id: "2026-11", ids: { ed: true }, amt: { ed: { Terazza: 300000, "Chevalier PIK 2": 250000 } } }, { id: "2026-12", ids: { ed: true } }];
+  const c = client({}, [], 999999, { P, feeParts: () => [{ u: "Terazza", fee: 350000 }, { u: "Chevalier PIK 2", fee: 260000 }] });
+  assert.equal(c.paidAmt(st, "2026-11"), 550000, "catatan lama");
+  assert.equal(c.paidAmt(st, "2026-11", "chevalier pik 2"), 250000, "bagian satu unit");
+  assert.equal(c.paidAmt(st, "2026-12"), 610000, "tanpa catatan: dihitung dari tarif sekarang");
+  assert.deepEqual(plain(c.paidSnap(st, "2026-12")), { Terazza: 350000, "Chevalier PIK 2": 260000 });
+  assert.equal(c.dueOf(st, "2026-12", "Terazza"), 350000);
+  assert.equal(c.dueOf(st, "2026-12", "Utama"), 0, "unit lain");
+});
+
+test("server: nominal lunas digabung per murid (centang lain tidak tertimpa), hapus saat batal lunas", opt, async () => {
+  const { call, login, dbRow } = await world();
+  const G = await login("garuda", "pin-garuda-1", "1.1.1.1");
+  const patch = (body) => call("PATCH", "/api/docs/payments/2026-12?merge=ids", { headers: G, body });
+  assert.equal((await patch({ month: "2026-12", ids: { a: true }, amt: { a: { Terazza: 300000 } } })).status, 200);
+  await patch({ month: "2026-12", ids: { b: true }, amt: { b: { Terazza: 300000, "Chevalier PIK 2": 250000 } } });
+  await patch({ month: "2026-12", ids: { c: true } });
+  let d = dbRow("payments", "garuda@2026-12") || dbRow("payments", "2026-12");
+  assert.deepEqual(d.amt, { a: { Terazza: 300000 }, b: { Terazza: 300000, "Chevalier PIK 2": 250000 } });
+  await patch({ month: "2026-12", ids: { a: false }, amt: { a: null } });
+  d = dbRow("payments", "garuda@2026-12") || dbRow("payments", "2026-12");
+  assert.deepEqual([d.ids, d.amt], [{ a: false, b: true, c: true }, { b: { Terazza: 300000, "Chevalier PIK 2": 250000 } }]);
+});
+
+test("chatbot admin: tunggakan tidak hilang setelah murid naik sabuk (sejak = tanggal sabuk)", async () => {
+  const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
+  const raw = { data: { students: [{ id: "a", n: "Andi", unit: "A", daftar: "2026-09-01", sejak: "2026-12-01" }], attendance: [],
+    payments: [{ id: "2026-10", ids: {} }, { id: "2026-11", ids: {} }, { id: "2026-12", ids: {} }], pengumuman: [], settings: [] } };
+  assert.deepEqual(chat.clubFacts("admin", raw, "2026-12-03").list[0].owed, ["2026-10", "2026-11", "2026-12"]);
 });

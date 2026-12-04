@@ -137,6 +137,18 @@ export async function onRequestPatch({ params, env, request }) {
   if (mergeIds && (!b.ids || typeof b.ids !== "object" || Array.isArray(b.ids))) return J({ error: "bad ids" }, 400);
   const old = cur ? cur.data : {};
   let merged = mergeIds ? { ...old, ...b, ids: { ...(old.ids && typeof old.ids === "object" ? old.ids : {}), ...b.ids } } : { ...old, ...b };
+  // iuran: nominal per murid saat dicentang lunas ({sid: {unit: Rp}}, null = hapus) digabung seperti ids
+  if (mergeIds && params.coll === "payments" && "amt" in b) {
+    const amt = { ...(old.amt && typeof old.amt === "object" && !Array.isArray(old.amt) ? old.amt : {}) };
+    for (const [k, v] of Object.entries(b.amt && typeof b.amt === "object" && !Array.isArray(b.amt) ? b.amt : {})) {
+      if (v && typeof v === "object" && !Array.isArray(v)) {
+        const o = {};
+        for (const [u, n] of Object.entries(v).slice(0, 10)) if (Number(n) >= 0 && Number(n) < 1e10) o[String(u).slice(0, 60)] = Number(n);
+        amt[k] = o;
+      } else delete amt[k];
+    }
+    merged.amt = amt;
+  }
   if (badLogo(params.coll, params.id, merged)) return J({ error: "Logo harus berupa gambar PNG / JPG / WEBP." }, 400);
   if (params.coll === "students") merged = withCutiHist(cur && cur.data, merged, wibToday());
   // PATCH juga bisa membuat data baru atau mengaktifkan lagi murid cuti, jadi ikut dicek batas paketnya

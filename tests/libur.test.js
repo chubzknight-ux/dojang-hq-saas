@@ -39,7 +39,7 @@ test("klien: bulan dalam rentang libur dan libur per unit", () => {
 
 test("klien: kehadiran dihitung per unit sendiri dan tanpa hari libur", () => {
   const c = client();
-  const L = [{ id: "a", unit: "A" }, { id: "b", unit: "B" }, { id: "c", unit: "A" }, { id: "d", unit: "A", sejak: "2026-11-10" }];
+  const L = [{ id: "a", unit: "A" }, { id: "b", unit: "B" }, { id: "c", unit: "A" }, { id: "d", unit: "A", daftar: "2026-11-10" }];
   const A = [
     { id: "2026-11-02", ids: { a: true, b: true, c: true } },
     { id: "2026-11-09", ids: { a: true } },
@@ -91,7 +91,7 @@ test("portal: libur tidak menurunkan kehadiran, bulan libur tidak ditagih, jadwa
   const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
   const plus = (n) => new Date(Date.parse(today + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
   const put = async (coll, id, body) => assert.equal((await call("PUT", "/api/docs/" + coll + "/" + id, { headers: G, body })).status, 200, coll + "/" + id);
-  await put("students", "s-a", { n: "Andi", unit: "A", sejak: "2026-10-01" });
+  await put("students", "s-a", { n: "Andi", unit: "A", daftar: "2026-10-01" });
   await put("students", "s-b", { n: "Bima", unit: "B" });
   await put("students", "s-c", { n: "Caca", unit: "A" });
   await put("attendance", "2026-11-02", { ids: { "s-a": true, "s-c": true } });
@@ -119,7 +119,7 @@ test("chatbot admin: bulan bebas iuran tidak dihitung tunggakan, hari libur buka
   const today = "2026-12-03";
   const raw = {
     data: {
-      students: [{ id: "a", n: "Andi", unit: "A", sejak: "2026-10-01" }, { id: "b", n: "Bima", unit: "B", sejak: "2026-10-01" }],
+      students: [{ id: "a", n: "Andi", unit: "A", daftar: "2026-10-01" }, { id: "b", n: "Bima", unit: "B", daftar: "2026-10-01" }],
       attendance: [{ id: "2026-11-20", ids: { a: true, b: true } }, { id: "2026-11-29", ids: { a: true } }],
       payments: [{ id: "2026-11", ids: {} }, { id: "2026-12", ids: {} }],
       pengumuman: [libA]
@@ -185,7 +185,7 @@ test("server: murid cuti diaktifkan lagi tercatat riwayat cutinya; bulan cuti ti
   assert.equal(dbRow("students", "s2").cutiHist, undefined);
 
   const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
-  const raw = { data: { students: [{ id: "a", n: "A", unit: "A", sejak: "2026-09-01", cutiHist: [{ dari: "2026-10-03", sampai: "2026-11-30" }] }], attendance: [], payments: [{ id: "2026-10", ids: {} }, { id: "2026-11", ids: {} }, { id: "2026-12", ids: {} }], pengumuman: [] } };
+  const raw = { data: { students: [{ id: "a", n: "A", unit: "A", daftar: "2026-09-01", cutiHist: [{ dari: "2026-10-03", sampai: "2026-11-30" }] }], attendance: [], payments: [{ id: "2026-10", ids: {} }, { id: "2026-11", ids: {} }, { id: "2026-12", ids: {} }], pengumuman: [] } };
   assert.deepEqual(chat.clubFacts("admin", raw, "2026-12-03").list[0].owed, ["2026-12"], "Okt & Nov cuti: tidak ditagih");
 });
 

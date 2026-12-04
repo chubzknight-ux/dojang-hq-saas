@@ -84,7 +84,7 @@ test("nomor WA pelatih: token portal klub lain tidak membukanya", opt, async () 
 test("chatbot orang tua: bulan sebelum anak mulai berlatih tidak dihitung belum lunas", async () => {
   const chat = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "chat.js")).href);
   const raw = {
-    student: { n: "Alya", sejak: "2026-10-05" },
+    student: { n: "Alya", sejak: "2026-11-15", daftar: "2026-10-05" }, // sejak = tanggal sabuk sekarang, bukan mulai latihan
     payments: [{ month: "2026-08", lunas: false }, { month: "2026-09", lunas: false }, { month: "2026-10", lunas: true }, { month: "2026-11", lunas: false }, { month: "2027-01", lunas: false }]
   };
   const a = chat.quickAnswer("ortu", raw, "iuran bulan apa yang belum bayar?", "2026-11-20");

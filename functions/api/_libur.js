@@ -42,7 +42,18 @@ export function feeOffDays(list, st, m, unit) {
   for (const r of cutiRanges(st)) add(cuti, r.dari, r.sampai);
   for (const u of liburOf(list))
     if (Array.isArray(u.bebasIuran) && u.bebasIuran.includes(m) && (!u.unit || low(u.unit) === low((unit != null ? unit : st && st.unit) || "Utama"))) add(lib, u.liburDari, u.liburSampai);
-  return { days, off: new Set([...cuti, ...lib]).size, cuti: cuti.size, libur: lib.size };
+  // murid baru: hari sebelum tanggal masuk (st.masuk) tidak ditagih
+  const baru = new Set(), mk = st && isYmd(st.masuk) ? st.masuk : "";
+  if (mk > a) add(baru, a, mk > b ? b : addDaysYmd(mk, -1));
+  return { days, off: new Set([...cuti, ...lib, ...baru]).size, cuti: cuti.size, libur: lib.size, baru: baru.size };
+}
+const addDaysYmd = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+// murid baru (separuh bulan): bulan sebelum masuk, atau masuk setelah pertengahan bulan → bulan itu tidak ditagih
+export function baruMonth(st, m) {
+  const mk = st && isYmd(st.masuk) ? st.masuk : "";
+  if (!mk || mk <= m + "-01") return false;
+  if (mk.slice(0, 7) > m) return true;
+  return (+mk.slice(8, 10) - 1) * 2 >= daysInM(m);
 }
 // Iuran satu unit di bulan m
 function iurUnit(list, st, m, fee, mode, unit) {
@@ -50,11 +61,11 @@ function iurUnit(list, st, m, fee, mode, unit) {
   if (mode === "prorata") {
     const o = feeOffDays(list, st, m, unit);
     if (!o.off) return { amt: full, full, off: 0, days: o.days, why: "" };
-    if (o.off >= o.days) return { amt: 0, full, off: o.off, days: o.days, why: o.cuti ? "cuti" : "libur" };
+    if (o.off >= o.days) return { amt: 0, full, off: o.off, days: o.days, why: o.baru >= o.days ? "baru" : o.cuti ? "cuti" : o.libur ? "libur" : "baru" };
     const amt = full ? Math.max(1000, Math.round(full * (o.days - o.off) / o.days / 1000) * 1000) : 0;
     return { amt: Math.min(full, amt), full, off: o.off, days: o.days, why: "prorata" };
   }
-  const why = bebasIuran(list, unit, m) ? "libur" : cutiMonth(st, m) ? "cuti" : "";
+  const why = bebasIuran(list, unit, m) ? "libur" : baruMonth(st, m) ? "baru" : cutiMonth(st, m) ? "cuti" : "";
   return { amt: why ? 0 : full, full, off: 0, days: daysInM(m), why };
 }
 // fee: angka (satu tarif, unit utama) atau rincian per unit [{u, fee}] dari feeParts: murid 2 unit membayar
@@ -66,7 +77,7 @@ export function iuranBulan(list, st, m, fee, mode) {
   const parts = fee.map(p => ({ u: p.u, ...iurUnit(list, st, m, p.fee, mode, p.u) }));
   const amt = parts.reduce((t, p) => t + p.amt, 0), full = parts.reduce((t, p) => t + p.full, 0);
   const cut = parts.filter(p => p.why);
-  const why = !cut.length || amt === full ? "" : amt === 0 && parts.every(p => p.why || !p.full) ? (cut.every(p => p.why === "cuti") ? "cuti" : "libur") : "prorata";
+  const why = !cut.length || amt === full ? "" : amt === 0 && parts.every(p => p.why || !p.full) ? (cut.every(p => p.why === cut[0].why) ? cut[0].why : "libur") : "prorata";
   return { amt, full, off: Math.max(...parts.map(p => p.off)), days: daysInM(m), why, parts };
 }
 // aturan iuran klub dari dokumen settings/iuran (bawaan: separuh bulan)
@@ -75,27 +86,37 @@ export const iuranMode = d => (d && d.mode === "prorata" ? "prorata" : "separuh"
 export const FEE_DEFAULT = 500000;
 const slugU = x => String(x || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
 const okFee = v => v !== undefined && v !== null && v !== "" && Number(v) >= 0;
-const unitRate = (units, name) => {
+// Tarif unit yang berlaku di bulan m (sama dengan feeAt di js/app-core.js): riwayat tarif feeHist [{dari:"YYYY-MM", fee}]
+// supaya bulan lama tetap memakai tarif lama setelah tarif dinaikkan.
+export function feeAt(doc, m) {
+  const h = doc && Array.isArray(doc.feeHist) ? doc.feeHist.filter(x => x && /^\d{4}-\d{2}$/.test(String(x.dari)) && Number(x.fee) > 0) : [];
+  if (!m || !h.length) return Number(doc && doc.fee) || 0;
+  let f = 0;
+  for (const x of h.slice().sort((a, b) => String(a.dari).localeCompare(String(b.dari)))) if (x.dari <= m || !f) f = Number(x.fee);
+  return f;
+}
+const unitRate = (units, name, m) => {
   const k = slugU(name || "Utama");
   const u = (Array.isArray(units) ? units : []).find(x => x && slugU(x.name || x.id) === k);
-  const f = u && Number(u.fee);
+  const f = u && feeAt(u, m);
   return f > 0 ? f : FEE_DEFAULT;
 };
 // Rincian tarif per unit (sama dengan feeParts di js/app-admin.js): unit utama = tarif khusus murid (fee) atau
 // tarif unitnya; tiap unit tambahan (unit2) = tarif khusus di feeU[slug unit] (0 = gratis di unit itu) atau tarif unitnya.
-export function feeParts(st, units) {
+// m (opsional): bulan "YYYY-MM", untuk tarif unit yang berlaku di bulan itu
+export function feeParts(st, units, m) {
   const h = String((st && st.unit) || "Utama"), fu = st && st.feeU && typeof st.feeU === "object" ? st.feeU : {};
-  const seen = new Set([slugU(h)]), out = [{ u: h, fee: okFee(st && st.fee) ? Number(st.fee) : unitRate(units, h) }];
+  const seen = new Set([slugU(h)]), out = [{ u: h, fee: okFee(st && st.fee) ? Number(st.fee) : unitRate(units, h, m) }];
   for (const u of Array.isArray(st && st.unit2) ? st.unit2 : []) {
     if (!u || seen.has(slugU(u))) continue;
     seen.add(slugU(u));
-    out.push({ u: String(u), fee: okFee(fu[slugU(u)]) ? Number(fu[slugU(u)]) : unitRate(units, u) });
+    out.push({ u: String(u), fee: okFee(fu[slugU(u)]) ? Number(fu[slugU(u)]) : unitRate(units, u, m) });
   }
   return out;
 }
 // Tarif bulanan total murid (semua unitnya)
-export function feeOf(st, units) {
-  return feeParts(st, units).reduce((t, p) => t + p.fee, 0);
+export function feeOf(st, units, m) {
+  return feeParts(st, units, m).reduce((t, p) => t + p.fee, 0);
 }
 
 // Murid cuti diaktifkan lagi: catat periode cutinya (dari tanggal cuti sampai kemarin) ke cutiHist,
@@ -108,15 +129,18 @@ export function withCutiHist(had, next, today) {
   const base = (Array.isArray(next.cutiHist) ? next.cutiHist : Array.isArray(had.cutiHist) ? had.cutiHist : []).filter(r => r && isYmd(r.dari) && isYmd(r.sampai));
   return { ...next, cutiHist: [...base, { dari, sampai: kemarin }].slice(-12) };
 }
+// Tanggal mulai latihan: isian "Mulai latihan" (masuk) atau tanggal didaftarkan (daftar). "" = tidak diketahui.
+export const joinYmd = st => (isYmd(st && st.masuk) ? st.masuk : isYmd(st && st.daftar) ? st.daftar : "");
 export const unitsOf = st => [st.unit || "Utama", ...(Array.isArray(st.unit2) ? st.unit2 : [])].map(x => String(x || "").trim()).filter(Boolean);
 
 // Sesi kehadiran satu murid: tanggal yang ada murid dari unitnya hadir, kecuali hari libur unit itu,
-// sebelum murid mulai (sejak) dan selama murid cuti (sekarang maupun dulu). Hari murid hadir selalu dihitung. Hasil: [{id: tanggal, hadir}] urut tanggal.
+// sebelum murid mulai latihan (masuk / daftar / hadir pertama; bukan "sejak" = tanggal sabuk sekarang) dan selama murid cuti (sekarang maupun dulu). Hari murid hadir selalu dihitung. Hasil: [{id: tanggal, hadir}] urut tanggal.
 export function attSessions(students, attendance, pengumuman, st) {
   const ids = new Map(students.map(s => [String(s.id), unitsOf(s).map(low)]));
   const mine = unitsOf(st).map(low), sid = String(st.id), sidLow = sid.toLowerCase();
-  const from = isYmd(st.sejak) ? st.sejak : "";
   const hit = x => !!x && typeof x === "object" && Object.entries(x).some(([k, v]) => v && k.trim().toLowerCase() === sidLow);
+  let from = joinYmd(st);
+  if (!from) for (const a of attendance) { const d = String((a && a.id) || "").slice(0, 10); if (a && a.ids && typeof a.ids === "object" && hit(a.ids) && (!from || d < from)) from = d; }
   const out = [];
   for (const a of attendance) {
     if (!a || !a.ids || typeof a.ids !== "object" || Array.isArray(a.ids)) continue;

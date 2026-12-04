@@ -15,9 +15,9 @@ async function setup(extraEnv = {}) {
   const put = (H, coll, id, body) => w.call("PUT", `/api/docs/${coll}/${id}`, { headers: H, body });
   const ym = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 7);
   const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
-  await put(G, "students", "alya-g", { n: "Alya Putri", unit: "Utama", bi: 1, a: 9, wa: "081299990001", ortu: "Ibu Rina", sejak: "2026-01-01", fee: 150000 });
-  await put(G, "students", "nadia-g", { n: "Nadia Wijaya", unit: "Utama", bi: 0, a: 8, wa: "081299990001", ortu: "Ibu Rina", sejak: "2026-01-01" });
-  await put(G, "students", "kevin-g", { n: "Kevin Santoso", unit: "Timur", bi: 3, a: 13, wa: "081299990004", sejak: "2026-01-01" });
+  await put(G, "students", "alya-g", { n: "Alya Putri", unit: "Utama", bi: 1, a: 9, wa: "081299990001", ortu: "Ibu Rina", daftar: "2026-01-01", fee: 150000 });
+  await put(G, "students", "nadia-g", { n: "Nadia Wijaya", unit: "Utama", bi: 0, a: 8, wa: "081299990001", ortu: "Ibu Rina", daftar: "2026-01-01" });
+  await put(G, "students", "kevin-g", { n: "Kevin Santoso", unit: "Timur", bi: 3, a: 13, wa: "081299990004", daftar: "2026-01-01" });
   await put(G, "attendance", today, { date: today, ids: { "alya-g": true, "kevin-g": true } });
   await put(G, "payments", ym, { month: ym, ids: { "alya-g": true } });
   await put(M, "students", "zaki-m", { n: "Zaki Rahasia Macan", unit: "Utama", bi: 5, wa: "081288887777" });

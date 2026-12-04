@@ -488,7 +488,9 @@ function __qAdd(coll, id, meta, diff) {
     it = q.find((x) => x.k === k);
   if (it) {
     Object.assign(it.diff, diff);
+    const amt = meta && meta.amt && it.meta.amt ? { ...it.meta.amt, ...meta.amt } : null;
     Object.assign(it.meta, meta);
+    if (amt) it.meta.amt = amt;
     it.v = (it.v || 0) + 1;
     it.t = Date.now();
   } else
@@ -830,25 +832,33 @@ const getUnits = () => {
     ROLE !== "owner" && PERM.units && PERM.units.length ? PERM.units.map((x) => String(x).trim().toLowerCase()) : null;
   return pu ? all.filter((u) => pu.includes(String(u).trim().toLowerCase())) : all;
 };
-const unitFee = (uName) => {
+// m (opsional, "YYYY-MM"): tarif yang berlaku di bulan itu (riwayat tarif unit, lihat feeAt di app-core.js)
+const unitFee = (uName, m) => {
   const clean = String(uName || "Utama").trim();
   const doc = UList.find((u) => slug(u.name || u.id) === slug(clean));
-  const f = doc && Number(doc.fee);
+  const f = doc && feeAt(doc, m);
   return f > 0 ? f : RP;
+};
+// Ubah tarif unit mulai bulan `dari`: bulan sebelumnya tetap memakai tarif lama
+const unitFeePatch = (uName, fee, dari) => {
+  const doc = unitDoc(uName),
+    old = doc && Array.isArray(doc.feeHist) && doc.feeHist.length ? doc.feeHist : doc && Number(doc.fee) > 0 ? [{ dari: "0000-00", fee: Number(doc.fee) }] : [];
+  const feeHist = [...old.filter((x) => x && String(x.dari) < dari), { dari, fee }];
+  return { fee: dari <= ymd().slice(0, 7) ? fee : unitFee(uName), feeHist };
 };
 const hasCustomFee = (s) => s && s.fee !== undefined && s.fee !== null && s.fee !== "" && Number(s.fee) >= 0;
 // Rincian tarif per unit (sama dengan feeParts di functions/api/_libur.js): murid 2 unit membayar iuran tiap unit.
 // Unit utama = tarif khusus murid (fee) atau tarif unitnya; unit tambahan = feeU[slug unit] (0 = gratis di unit itu) atau tarif unitnya.
 const okFeeV = (v) => v !== undefined && v !== null && v !== "" && Number(v) >= 0;
-const feeParts = (s) => {
+const feeParts = (s, m) => {
   const h = String((s && s.unit) || "Utama"),
     fu = s && s.feeU && typeof s.feeU === "object" ? s.feeU : {},
     seen = new Set([slug(h)]),
-    out = [{ u: h, fee: hasCustomFee(s) ? Number(s.fee) : unitFee(h) }];
+    out = [{ u: h, fee: hasCustomFee(s) ? Number(s.fee) : unitFee(h, m) }];
   (Array.isArray(s && s.unit2) ? s.unit2 : []).forEach((u) => {
     if (!u || seen.has(slug(u))) return;
     seen.add(slug(u));
-    out.push({ u: String(u), fee: okFeeV(fu[slug(u)]) ? Number(fu[slug(u)]) : unitFee(u) });
+    out.push({ u: String(u), fee: okFeeV(fu[slug(u)]) ? Number(fu[slug(u)]) : unitFee(u, m) });
   });
   return out;
 };
@@ -974,7 +984,7 @@ function ensureUnit(name, fee) {
     if (db)
       db.collection("units")
         .doc(slug(target))
-        .set({ ...unitKeep(target), name: target, fee: nextFee, updatedAt: new Date().toISOString() })
+        .set({ ...unitKeep(target), name: target, ...(existing ? unitFeePatch(target, nextFee, ymd().slice(0, 7)) : { fee: nextFee }), updatedAt: new Date().toISOString() })
         .catch(() => {});
   }
   return target;
@@ -1128,7 +1138,7 @@ const V = {
         "• Tuition (" +
         ym +
         "): " +
-        (s.cuti ? "On Leave" : isPaidNow ? "Paid" : isBebasNow ? (noFee(s, ym) === "libur" ? "No fee (training break)" : "No fee (on leave)") : "Unpaid") +
+        (s.cuti ? "On Leave" : isPaidNow ? "Paid" : isBebasNow ? ({ libur: "No fee (training break)", baru: "No fee (not started yet)" }[noFee(s, ym)] || "No fee (on leave)") : "Unpaid") +
         NL +
         "• Coach's Note: " +
         s._note +
@@ -1172,7 +1182,7 @@ const V = {
         "• Status Iuran (" +
         ym +
         "): " +
-        (s.cuti ? "Cuti" : isPaidNow ? "Lunas" : isBebasNow ? (noFee(s, ym) === "libur" ? "Libur, tidak ada iuran" : "Cuti, tidak ada iuran") : "Belum Lunas") +
+        (s.cuti ? "Cuti" : isPaidNow ? "Lunas" : isBebasNow ? ({ libur: "Libur, tidak ada iuran", baru: "Belum mulai latihan, tidak ada iuran" }[noFee(s, ym)] || "Cuti, tidak ada iuran") : "Belum Lunas") +
         NL +
         "• Catatan Sabeum: " +
         s._note +
@@ -1227,7 +1237,7 @@ const V = {
       famAll.length > 1
         ? `<div class="note" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px"><span><b>👨‍👩‍👧‍👦 ${T("Saudara Terdeteksi", "Siblings Detected")} (${famAll.length} ${T("bersaudara", "siblings")}):</b> ${T("Beralih cepat antar-saudara", "Quick switch between siblings")}</span><div class="chips" style="margin:0">${famAll.map((ch) => `<button class="chip" aria-pressed="${ch.id === s.id}" data-a="pickLapSib" data-id="${ch.id}">🥋 ${esc(ch._n)} (${esc(ch.unit)})</button>`).join("")}</div></div>`
         : "";
-    return `${need()}<div class="top"><h1>${T("Laporan performa murid", "Student Performance Report")}</h1></div><div style="margin-bottom:16px"><label>${T("Pilih Murid (Aktif & Cuti)", "Select Student (Active & On Leave)")}</label><select id="lapSelMurid" aria-label="${T("Pilih Murid", "Select Student")}">${list.map((x) => `<option value="${x.id}" ${x.id === s.id ? "selected" : ""}>${esc(x._n)} (${esc(x.unit)}) ${x.cuti ? T("[Cuti]", "[On Leave]") : ""}</option>`).join("")}</select></div>${sibBanner}<div class="grid"><div class="sec"><h2>${s.n} <span class="pill">${esc(s.unit)}</span> ${famAll.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${famAll.length})</span>` : ""} ${s.cuti ? `<span class="pill leave">${T("Sedang Cuti", "On Leave")}</span>` : ROLE !== "owner" ? "" : isPaidNow ? `<span class="pill ok">✓ ${T("Iuran Lunas", "Tuition Paid")} (${ym})</span>` : isBebasNow ? `<span class="pill leave">${noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")} (${ym})</span>` : `<span class="pill warn">${T("Iuran Belum Lunas", "Tuition Unpaid")} (${ym})</span>`}</h2><p class="mu" style="margin:0 0 14px">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.gender ? esc(genderLabel(s.gender)) + " · " : ""}${s.a} ${T("tahun", "yrs")} · <span class="dot" style="background:${s.c}"></span>${s.b}${ROLE !== "owner" ? "" : ` · ${T("Iuran", "Tuition")} ${rp(studentFee(s))}/${T("bln", "mo")}${hasCustomFee(s) ? T(" (tarif khusus)", " (custom rate)") : ""}`}${s.cuti && s.cutiKet ? " · " + esc(s.cutiKet) : ""}</p><b>${T("Progres menuju sabuk", "Progress to")} ${s.nx}${T("", " belt")}: ${s.pct}%</b><div class="meter"><i style="width:${s.pct}%"></i></div><b>${T("Kehadiran total", "Total attendance")}: ${s.att}%</b><div class="meter"><i style="width:${s.att}%"></i></div>${beltHistHtml(s)}${tcLapHtml(s)}<h3 style="margin:16px 0 4px">${T("Catatan pelatih", "Coach's notes")}</h3><p style="margin:0 0 16px">${s.note}</p><div style="display:flex;gap:10px;flex-wrap:wrap">${famAll.length > 1 ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(waFam + NL + NL + T("(Saat pertama dibuka, ketik nama salah satu anak untuk masuk portal.)", "(When opening it the first time, type one of your children's names to enter the portal.)"))}">${T("Kirim WA", "Send WA")} (${famAll.length} ${T("saudara", "siblings")}) + ${T("Link Portal", "Portal Link")}</a><a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">WA ${esc(s._n)} ${T("Saja", "Only")}</a>` : `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">${T("Kirim WA + Link Portal", "Send WA + Portal Link")}</a>`}<button class="btn ghost" data-a="copyPortal" data-id="${s.id}">${T("Salin Link Portal Orang Tua", "Copy Parent Portal Link")}</button></div></div><div class="sec"><h2>${T("Grafik Keterampilan", "Skill Chart")}</h2>${sEvCount ? `<p class="mu" style="font-size:12.5px;margin:-4px 0 8px">${T("Otomatis disinkronkan dari", "Auto-synced from")} ${sEvCount} ${T("Penilaian Kelas (Poomsae, Kyorugi, Kekuatan, Kelenturan & Disiplin)", "Class Evaluations (Poomsae, Kyorugi, Strength, Flexibility & Discipline)")}</p>` : ""}${radar(s.sk)}${Object.entries(
+    return `${need()}<div class="top"><h1>${T("Laporan performa murid", "Student Performance Report")}</h1></div><div style="margin-bottom:16px"><label>${T("Pilih Murid (Aktif & Cuti)", "Select Student (Active & On Leave)")}</label><select id="lapSelMurid" aria-label="${T("Pilih Murid", "Select Student")}">${list.map((x) => `<option value="${x.id}" ${x.id === s.id ? "selected" : ""}>${esc(x._n)} (${esc(x.unit)}) ${x.cuti ? T("[Cuti]", "[On Leave]") : ""}</option>`).join("")}</select></div>${sibBanner}<div class="grid"><div class="sec"><h2>${s.n} <span class="pill">${esc(s.unit)}</span> ${famAll.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${famAll.length})</span>` : ""} ${s.cuti ? `<span class="pill leave">${T("Sedang Cuti", "On Leave")}</span>` : ROLE !== "owner" ? "" : isPaidNow ? `<span class="pill ok">✓ ${T("Iuran Lunas", "Tuition Paid")} (${ym})</span>` : isBebasNow ? `<span class="pill leave">${bebasTxt(noFee(s, ym))} (${ym})</span>` : `<span class="pill warn">${T("Iuran Belum Lunas", "Tuition Unpaid")} (${ym})</span>`}</h2><p class="mu" style="margin:0 0 14px">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.gender ? esc(genderLabel(s.gender)) + " · " : ""}${s.a} ${T("tahun", "yrs")} · <span class="dot" style="background:${s.c}"></span>${s.b}${ROLE !== "owner" ? "" : ` · ${T("Iuran", "Tuition")} ${rp(studentFee(s))}/${T("bln", "mo")}${hasCustomFee(s) ? T(" (tarif khusus)", " (custom rate)") : ""}`}${s.cuti && s.cutiKet ? " · " + esc(s.cutiKet) : ""}</p><b>${T("Progres menuju sabuk", "Progress to")} ${s.nx}${T("", " belt")}: ${s.pct}%</b><div class="meter"><i style="width:${s.pct}%"></i></div><b>${T("Kehadiran total", "Total attendance")}: ${s.att}%</b><div class="meter"><i style="width:${s.att}%"></i></div>${beltHistHtml(s)}${tcLapHtml(s)}<h3 style="margin:16px 0 4px">${T("Catatan pelatih", "Coach's notes")}</h3><p style="margin:0 0 16px">${s.note}</p><div style="display:flex;gap:10px;flex-wrap:wrap">${famAll.length > 1 ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(waFam + NL + NL + T("(Saat pertama dibuka, ketik nama salah satu anak untuk masuk portal.)", "(When opening it the first time, type one of your children's names to enter the portal.)"))}">${T("Kirim WA", "Send WA")} (${famAll.length} ${T("saudara", "siblings")}) + ${T("Link Portal", "Portal Link")}</a><a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">WA ${esc(s._n)} ${T("Saja", "Only")}</a>` : `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">${T("Kirim WA + Link Portal", "Send WA + Portal Link")}</a>`}<button class="btn ghost" data-a="copyPortal" data-id="${s.id}">${T("Salin Link Portal Orang Tua", "Copy Parent Portal Link")}</button></div></div><div class="sec"><h2>${T("Grafik Keterampilan", "Skill Chart")}</h2>${sEvCount ? `<p class="mu" style="font-size:12.5px;margin:-4px 0 8px">${T("Otomatis disinkronkan dari", "Auto-synced from")} ${sEvCount} ${T("Penilaian Kelas (Poomsae, Kyorugi, Kekuatan, Kelenturan & Disiplin)", "Class Evaluations (Poomsae, Kyorugi, Strength, Flexibility & Discipline)")}</p>` : ""}${radar(s.sk)}${Object.entries(
       s.sk,
     )
       .map(
@@ -2695,7 +2705,8 @@ V.dash = () => {
     .filter((s) => !s.cuti)
     .map((s) => {
       const _su = _uOf.get(s.id) || [],
-        from = isYmd(s.sejak) ? s.sejak : isYmd(s.daftar) ? s.daftar : "";
+        // mulai latihan: isian Mulai latihan, tanggal didaftarkan, atau hadir pertama (bukan "sejak" = tanggal sabuk sekarang)
+        from = isYmd(s.masuk) ? s.masuk : isYmd(s.daftar) ? s.daftar : String((_ses.find((x) => x.ids[s.id]) || {}).id || "").slice(0, 10);
       // sesi unitnya, tanpa hari libur, masa cuti, dan sebelum mulai berlatih (yang ia hadiri selalu dihitung)
       const mine = _sesU
         .filter(([x, us]) => {
@@ -2855,7 +2866,7 @@ V.mur = () => {
               .map((k) => `<option value="${esc(k)}">`)
               .join("")}</datalist></div>`
           : ""
-      }<div><label>${T("Usia", "Age")}</label><input id="fa" type="number" min="3" value="${f.a || ""}"></div><div><label>${T("Tanggal lahir (opsional)", "Date of birth (optional)")}</label><input id="flahir" type="date" min="1940-01-01" max="${ymd()}" value="${esc(f.lahir || "")}" title="${T("Bila diisi, usia dihitung otomatis setiap tahun", "If filled, age updates automatically every year")}"></div><div><label>${T("Sabuk", "Belt")}</label><select id="fb">${BL.map((b, i) => `<option value="${i}" ${(f.bi || 0) == i ? "selected" : ""}>${b[0]}</option>`).join("")}</select></div><div><label>${T("WhatsApp orang tua", "Parent's WhatsApp")}</label><input id="fw" type="tel" list="waList" value="${esc(f.wa || "")}"></div><div><label>${T("Tarif Iuran Khusus unit utama (Rp - opsional)", "Custom Tuition Rate, home unit (Rp - optional)")}</label><input id="ffee" type="number" min="0" step="10000" placeholder="${T("Kosong = ikut unit", "Blank = unit rate")} (${rp(unitFee(defU))})" value="${defFeeVal}"></div></div>${
+      }<div><label>${T("Usia", "Age")}</label><input id="fa" type="number" min="3" value="${f.a || ""}"></div><div><label>${T("Tanggal lahir (opsional)", "Date of birth (optional)")}</label><input id="flahir" type="date" min="1940-01-01" max="${ymd()}" value="${esc(f.lahir || "")}" title="${T("Bila diisi, usia dihitung otomatis setiap tahun", "If filled, age updates automatically every year")}"></div><div><label>${T("Mulai latihan (murid baru)", "Started training (new student)")}</label><input id="fmasuk" type="date" min="2000-01-01" value="${esc(f.masuk || (f.id ? "" : ymd()))}" title="${T("Bulan pertama ditagih sesuai aturan iuran klub (pro-rata / separuh bulan). Kosongkan untuk murid lama.", "The first month is billed by the club's tuition rule (pro-rata / half-month). Leave blank for existing students.")}"><span class="mu" style="font-size:12px">${T("Kosongkan untuk murid lama", "Leave blank for existing students")}</span></div><div><label>${T("Sabuk", "Belt")}</label><select id="fb">${BL.map((b, i) => `<option value="${i}" ${(f.bi || 0) == i ? "selected" : ""}>${b[0]}</option>`).join("")}</select></div><div><label>${T("WhatsApp orang tua", "Parent's WhatsApp")}</label><input id="fw" type="tel" list="waList" value="${esc(f.wa || "")}"></div><div><label>${T("Tarif Iuran Khusus unit utama (Rp - opsional)", "Custom Tuition Rate, home unit (Rp - optional)")}</label><input id="ffee" type="number" min="0" step="10000" placeholder="${T("Kosong = ikut unit", "Blank = unit rate")} (${rp(unitFee(defU))})" value="${defFeeVal}"></div></div>${
         units.length > 1
           ? `<div style="margin-top:14px"><label>${T("Ikut latihan juga di unit lain (opsional)", "Also trains at another unit (optional)")}</label><div class="chips" style="margin:4px 0 2px">${units
               .filter((u) => slug(u) !== slug(defU))
@@ -3090,19 +3101,42 @@ const iuranMode = () => {
   return d && d.mode === "prorata" ? "prorata" : "separuh";
 };
 // Rincian iuran murid s di bulan m: {amt, full, off, days, why}
-const iurOf = (s, m) => iuranBulan(Um, s, m, feeParts(s), iuranMode());
-// Yang ditagih bulan m (sudah dipotong cuti/libur)
-const dueOf = (s, m) => iurOf(s, m).amt;
-// Uang yang masuk dari murid yang ditandai lunas: tagihan bulan itu (tarif penuh bila ditandai lunas walau bebas iuran)
-const paidAmt = (s, m) => {
-  const r = iurOf(s, m);
-  return r.amt || r.full;
+const iurOf = (s, m) => iuranBulan(Um, s, m, feeParts(s, m), iuranMode());
+// Bagian satu unit u dari rincian r (murid 2 unit: iuran dipecah per unit). u kosong = seluruhnya.
+const partOf = (r, s, u) => {
+  if (!u) return r;
+  if (r.parts) return r.parts.find((p) => unitEq(p.u, u)) || { amt: 0, full: 0, off: 0, days: r.days, why: "" };
+  return unitEq((s && s.unit) || "Utama", u) ? r : { amt: 0, full: 0, off: 0, days: r.days, why: "" };
 };
-// Bulan m tidak ditagih untuk murid s: "libur" (pengumuman libur bebas iuran) atau "cuti" (cuti sebagian besar / seluruh bulan); "" = ditagih
-const noFee = (s, m) => {
-  const w = iurOf(s, m).why;
-  return w === "libur" || w === "cuti" ? w : "";
+// Yang ditagih bulan m (sudah dipotong cuti/libur); u = hanya bagian unit itu
+const dueOf = (s, m, u) => partOf(iurOf(s, m), s, u).amt;
+// Nominal per unit saat ditandai lunas: tagihan bulan itu (tarif penuh bila ditandai lunas walau bebas iuran penuh)
+const paidSnap = (s, m) => {
+  const r = iurOf(s, m),
+    ps = r.parts || [{ u: (s && s.unit) || "Utama", amt: r.amt, full: r.full }],
+    o = {};
+  ps.forEach((p) => (o[p.u] = r.amt ? p.amt : p.full));
+  return o;
 };
+// Uang yang masuk dari murid yang ditandai lunas: nominal yang disimpan saat dicentang (tarif lama tetap),
+// atau dihitung bila belum ada catatannya
+const paidAmt = (s, m, u) => {
+  const pd = (typeof P !== "undefined" ? P : []).find((x) => x && x.id == m),
+    rec = pd && pd.amt && pd.amt[s.id] && typeof pd.amt[s.id] === "object" ? pd.amt[s.id] : paidSnap(s, m);
+  return Object.entries(rec).reduce((t, [k, v]) => t + (!u || unitEq(k, u) ? Number(v) || 0 : 0), 0);
+};
+// Bulan m tidak ditagih untuk murid s: "libur" (pengumuman libur bebas iuran), "cuti" (cuti sebagian besar / seluruh bulan)
+// atau "baru" (belum mulai latihan); "" = ditagih
+const noFee = (s, m, u) => {
+  const w = partOf(iurOf(s, m), s, u).why;
+  return w === "libur" || w === "cuti" || w === "baru" ? w : "";
+};
+const bebasTxt = (w) =>
+  w === "libur"
+    ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee")
+    : w === "baru"
+      ? "🆕 " + T("Belum mulai latihan", "Not started yet")
+      : "💤 " + T("Cuti, bebas iuran", "Leave, no fee");
 // Kotak pengaturan aturan iuran di menu Iuran (khusus admin klub)
 const iurRuleBox = () => {
   if (ROLE !== "owner") return "";
@@ -3121,14 +3155,14 @@ const iurRuleBox = () => {
 };
 // Label potongan pro-rata, mis. "pro-rata 21/31 hari" ("" bila tidak dipotong sebagian)
 // Murid beberapa unit: per unit yang dipotong, mis. "Chevalier PIK 2 libur" atau "Terazza 21/31 hari".
-const proLbl = (s, m) => {
-  const r = iurOf(s, m),
+const proLbl = (s, m, u) => {
+  const r = partOf(iurOf(s, m), s, u),
     pr = (x) => T("pro-rata " + (x.days - x.off) + "/" + x.days + " hari", "pro-rated " + (x.days - x.off) + "/" + x.days + " days");
   if (r.why !== "prorata") return "";
   if (!r.parts) return pr(r);
   return r.parts
     .filter((p) => p.why)
-    .map((p) => p.u + " " + (p.why === "libur" ? T("libur", "on break") : p.why === "cuti" ? T("cuti", "on leave") : pr(p)))
+    .map((p) => p.u + " " + (p.why === "libur" ? T("libur", "on break") : p.why === "cuti" ? T("cuti", "on leave") : p.why === "baru" ? T("belum mulai", "not started") : pr(p)))
     .join(", ");
 };
 // ==IURAN-END==
@@ -3161,7 +3195,16 @@ function attCalc(L, att, um, m) {
   };
   const out = new Map();
   L.forEach((s) => {
-    const from = isYmd(s.sejak) ? s.sejak : isYmd(s.daftar) ? s.daftar : "",
+    // mulai latihan: isian Mulai latihan, tanggal didaftarkan, atau hadir pertama.
+    // Bukan s.sejak: itu tanggal sabuk sekarang (berganti tiap naik sabuk).
+    const from = isYmd(s.masuk)
+        ? s.masuk
+        : isYmd(s.daftar)
+          ? s.daftar
+          : (att || []).reduce((f, x) => {
+              const d = String((x && x.id) || "").slice(0, 10);
+              return x && x.ids && x.ids[s.id] && (!f || d < f) ? d : f;
+            }, ""),
       cr = cutiRanges(s),
       cutiD = (d) => cr.some((r) => r.dari <= d && d <= r.sampai);
     const ses = new Map();
@@ -3189,6 +3232,7 @@ const prevMonth = (m) => {
 };
 // pertama kali murid tercatat: tanggal daftar, absensi pertama, atau bulan iuran pertama
 const firstSeen = (s) => {
+  if (isYmd(s.masuk)) return s.masuk;
   let f = /^\d{4}-\d{2}-\d{2}$/.test(String(s.daftar || "")) ? s.daftar : "9999";
   A.forEach((x) => {
     const d = String((x && x.id) || "");
@@ -3200,9 +3244,13 @@ const firstSeen = (s) => {
   });
   return f;
 };
-function rkpCalc(m, L) {
+// u: unit yang dihitung (null = semua). Jumlah murid ikut unit utama (L), uang iuran ikut bagian tiap unit:
+// murid 2 unit menyumbang ke kedua unitnya.
+function rkpCalc(m, L, u) {
   const ids = new Set(L.map((s) => s.id)),
-    act = L.filter((s) => !s.cuti);
+    act = L.filter((s) => !s.cuti),
+    LM = u ? S.filter((s) => inU(s, u)) : L,
+    actM = LM.filter((s) => !s.cuti);
   const ses = A.filter(
     (x) => x && x.ids && String(x.id || "").startsWith(m) && Object.keys(x.ids).some((k) => x.ids[k] && ids.has(k)),
   );
@@ -3211,9 +3259,9 @@ function rkpCalc(m, L) {
     rates = act.map((s) => mAtt.get(s.id)).filter((r) => r && r.n).map((r) => r.h / r.n);
   const att = rates.length ? Math.round((rates.reduce((a, b) => a + b, 0) / rates.length) * 100) : null;
   const pids = (P.find((x) => x.id == m) || {}).ids || {},
-    paid = L.filter((s) => pids[s.id]),
-    bebas = act.filter((s) => !pids[s.id] && noFee(s, m)),
-    unpaid = act.filter((s) => !pids[s.id] && !noFee(s, m));
+    paid = LM.filter((s) => pids[s.id]),
+    bebas = actM.filter((s) => !pids[s.id] && noFee(s, m, u)),
+    unpaid = actM.filter((s) => !pids[s.id] && !noFee(s, m, u));
   const baru = L.filter((s) => firstSeen(s).slice(0, 7) === m);
   const naik = L.filter(
     (s) => Array.isArray(s.sabukHist) && s.sabukHist.some((h) => h && String(h.t || "").startsWith(m)),
@@ -3228,10 +3276,10 @@ function rkpCalc(m, L) {
     baru,
     sesi: ses.length,
     att,
-    masuk: paid.reduce((a, s) => a + paidAmt(s, m), 0),
+    masuk: paid.reduce((a, s) => a + paidAmt(s, m, u), 0),
     lunas: paid.length,
     belum: unpaid.length,
-    belumRp: unpaid.reduce((a, s) => a + dueOf(s, m), 0),
+    belumRp: unpaid.reduce((a, s) => a + dueOf(s, m, u), 0),
     bebas: bebas.length,
     naik,
     nilai,
@@ -3246,8 +3294,8 @@ const rkpGroups = () => {
 };
 function rkpWa() {
   const L = homeS(),
-    c = rkpCalc(ym, L),
-    p = rkpCalc(prevMonth(ym), L);
+    c = rkpCalc(ym, L, curUnit === "all" ? null : curUnit),
+    p = rkpCalc(prevMonth(ym), L, curUnit === "all" ? null : curUnit);
   const ln = [
     "📈 *" + T("Ringkasan", "Summary") + " " + fmtBulan(ym) + "* · " + CN() + " (" + unitLabel() + ")",
     "• " +
@@ -3289,7 +3337,7 @@ function rkpWa() {
   if (g.length > 1) {
     ln.push("", T("*Per unit*", "*By unit*"));
     g.forEach(([u, L2]) => {
-      const x = rkpCalc(ym, L2);
+      const x = rkpCalc(ym, L2, u);
       ln.push(
         "• " +
           u +
@@ -3347,16 +3395,16 @@ function rkpCsv() {
   ];
   const rows = [
     H,
-    ...rkpGroups().map(([u, L2]) => R(u, rkpCalc(ym, L2))),
-    R(T("Total", "Total") + " (" + unitLabel() + ")", rkpCalc(ym, homeS())),
+    ...rkpGroups().map(([u, L2]) => R(u, rkpCalc(ym, L2, u))),
+    R(T("Total", "Total") + " (" + unitLabel() + ")", rkpCalc(ym, homeS(), curUnit === "all" ? null : curUnit)),
   ];
   return "﻿" + rows.map((r) => r.map(q).join(",")).join("\r\n");
 }
 V.rkp = () => {
   const L = homeS(),
     pm = prevMonth(ym),
-    c = rkpCalc(ym, L),
-    p = rkpCalc(pm, L);
+    c = rkpCalc(ym, L, curUnit === "all" ? null : curUnit),
+    p = rkpCalc(pm, L, curUnit === "all" ? null : curUnit);
   const dl = (a, b, f = (x) => x) =>
     a == null || b == null
       ? ""
@@ -3368,7 +3416,7 @@ V.rkp = () => {
     g.length > 1
       ? `<div class="sec"><h2>${T("Per unit", "By unit")}</h2><div class="tbl-wrap"><table class="att-tbl"><thead><tr><th>${T("Unit", "Unit")}</th><th class="c">${T("Aktif", "Active")}</th><th class="c">${T("Baru", "New")}</th><th class="c">${T("Kehadiran", "Attendance")}</th><th class="c">${T("Iuran masuk", "Collected")}</th><th class="c">${T("Belum lunas", "Unpaid")}</th><th class="c">${T("Naik sabuk", "Promoted")}</th></tr></thead><tbody>${g
           .map(([u, L2]) => {
-            const x = rkpCalc(ym, L2);
+            const x = rkpCalc(ym, L2, u);
             return `<tr><td><b>${esc(u)}</b></td><td class="c">${x.aktif}</td><td class="c">${x.baru.length}</td><td class="c">${x.att == null ? "–" : x.att + "%"}</td><td class="c">${rp(x.masuk)}</td><td class="c">${x.belum}</td><td class="c">${x.naik.length}</td></tr>`;
           })
           .join("")}</tbody></table></div></div>`
@@ -3514,18 +3562,21 @@ V.pen = () => {
   );
 };
 V.iur = () => {
-  const uAll = homeS(),
-    act = homeActS(),
+  // murid 2 unit tampil di daftar iuran kedua unitnya; nominal di tampilan satu unit = bagian unit itu saja.
+  // Satu centang Lunas untuk semua unitnya (orang tua membayar sekali).
+  const IU = curUnit === "all" ? null : curUnit,
+    uAll = unitS(),
+    act = uAll.filter((s) => !s.cuti),
     cuti = uAll.filter((s) => s.cuti),
     ids = (P.find((x) => x.id == ym) || {}).ids || {},
     paidAct = act.filter((s) => ids[s.id]),
     // bulan yang dibebaskan karena libur (pengumuman libur) tidak ditagih
-    isBebas = (s) => !ids[s.id] && !!noFee(s, ym),
+    isBebas = (s) => !ids[s.id] && !!noFee(s, ym, IU),
     bebasAct = act.filter(isBebas),
     unpaidAct = act.filter((s) => !ids[s.id] && !isBebas(s)),
-    totPaid = paidAct.reduce((sum, s) => sum + paidAmt(s, ym), 0),
-    totUnpaid = unpaidAct.reduce((sum, s) => sum + dueOf(s, ym), 0),
-    proN = unpaidAct.filter((s) => proLbl(s, ym)).length,
+    totPaid = paidAct.reduce((sum, s) => sum + paidAmt(s, ym, IU), 0),
+    totUnpaid = unpaidAct.reduce((sum, s) => sum + dueOf(s, ym, IU), 0),
+    proN = unpaidAct.filter((s) => proLbl(s, ym, IU)).length,
     subTitle =
       curUnit === "all"
         ? T("Tarif sesuai unit & tarif khusus murid", "Rates based on unit & custom student rates")
@@ -3540,7 +3591,7 @@ V.iur = () => {
     if (fk.startsWith("id:")) return [s];
     return S.filter((x) => !x.cuti && familyKey(x) === fk);
   };
-  const libN = bebasAct.filter((s) => noFee(s, ym) === "libur").length,
+  const libN = bebasAct.filter((s) => noFee(s, ym, IU) === "libur").length,
     cutiMN = bebasAct.length - libN;
   const proNote = proN
     ? `<div class="note" role="note">✂️ ${T(proN + " murid ditagih pro-rata bulan ini (dipotong sesuai hari cuti / libur).", proN + " students are billed pro-rata this month (reduced by days on leave / break).")}</div>`
@@ -3565,10 +3616,13 @@ V.iur = () => {
           .map((s) => {
             const isPaid = !!ids[s.id],
               bebas = isBebas(s);
-            const f = isPaid ? paidAmt(s, ym) : dueOf(s, ym),
-              pl = proLbl(s, ym);
+            // f / pl = bagian unit yang sedang dilihat; fAll / plAll = seluruh tagihan (untuk pesan WA ke orang tua)
+            const f = isPaid ? paidAmt(s, ym, IU) : dueOf(s, ym, IU),
+              pl = proLbl(s, ym, IU),
+              fAll = dueOf(s, ym),
+              plAll = proLbl(s, ym);
             const grp = famGroup(s);
-            const unpaidSibs = grp.filter((x) => !ids[x.id] && !isBebas(x));
+            const unpaidSibs = grp.filter((x) => !ids[x.id] && !noFee(x, ym));
             const fk = familyKey(s);
             const isPrimaryUnpaid = unpaidSibs.length > 0 && !seenFam.has(fk);
             if (isPrimaryUnpaid) seenFam.add(fk);
@@ -3618,8 +3672,8 @@ V.iur = () => {
                   " for " +
                   s._n +
                   " amounting to " +
-                  rp(f) +
-                  (pl ? " (" + pl + ")" : "") +
+                  rp(fAll) +
+                  (plAll ? " (" + plAll + ")" : "") +
                   ". Thank you very much! 🙏"
                 : sapa +
                   "semoga sehat selalu ya Pak/Bu. Mengingatkan sedikit untuk iuran latihan " +
@@ -3629,8 +3683,8 @@ V.iur = () => {
                   " ananda " +
                   s._n +
                   " sebesar " +
-                  rp(f) +
-                  (pl ? " (" + pl + ")" : "") +
+                  rp(fAll) +
+                  (plAll ? " (" + plAll + ")" : "") +
                   ". Terima kasih banyak sebelumnya, salam sehat! 🙏";
             }
             const waTarget = unpaidSibs.map((x) => wan(x.wa)).find(Boolean) || wan(s.wa);
@@ -3642,7 +3696,7 @@ V.iur = () => {
                 remBtn = `<span class="pill" style="margin-right:6px">${T("Digabung ke 1 WA", "Merged into 1 WA")}</span>`;
               }
             }
-            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span>${liburPill(s)} ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${feeParts(s).length > 1 ? `<span class="pill" title="${T("Iuran per unit", "Fee per unit")}">${feeParts(s).map((p) => esc(p.u) + " " + rp(p.fee)).join(" + ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (noFee(s, ym) === "libur" ? "🏖️ " + T("Libur, bebas iuran", "Break, no fee") : "💤 " + T("Cuti, bebas iuran", "Leave, no fee")) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
+            return `<div class="row" style="flex-wrap:wrap"><span><span class="dot" style="background:${s.c}"></span><b>${s.n}</b> ${uTag(s)} ${grp.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${grp.length})</span>` : ""} ${s.ortu ? `<span class="mu">· ${T("Wali:", "Guardian:")} ${esc(s.ortu)}</span>` : ""} <span class="mu">· ${rp(f)}</span>${liburPill(s)} ${pl ? `<span class="pill leave" title="${T("Tarif penuh", "Full rate")} ${rp(studentFee(s))}">✂️ ${esc(pl)}</span>` : ""} ${feeParts(s).length > 1 ? `<span class="pill" title="${T("Iuran per unit", "Fee per unit")}">${feeParts(s).map((p) => esc(p.u) + " " + rp(p.fee)).join(" + ")}</span>` : ""} ${hasCustomFee(s) ? `<span class="pill">${T("Tarif khusus", "Custom rate")}</span>` : ""}</span><span style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${remBtn}<label class="pay-chk ${isPaid || bebas ? "paid" : ""}"><input type="checkbox" data-py="${s.id}" ${isPaid ? "checked" : ""}> ${isPaid ? "✓ " + T("Lunas", "Paid") : bebas ? (bebasTxt(noFee(s, ym, IU))) : T("Belum Lunas", "Unpaid")}</label></span></div>`;
           })
           .join(
             "",
@@ -3723,7 +3777,7 @@ V.jad = () => {
           `<div class="row" style="flex-wrap:wrap"><span><b>🥋 ${esc(u)}</b> <span class="mu">(${S.filter((s) => s.unit === u).length} ${T("murid", "students")}${(() => {
             const n = S.filter((s) => s.unit !== u && inU(s, u)).length;
             return n ? " + " + n + " " + T("dari unit lain", "from other units") : "";
-          })()})</span><br><span class="mu" style="font-size:12.5px">${unitSummary(u)}</span></span><span style="display:flex;gap:8px;align-items:center"><span class="mu" style="font-size:13px">Rp</span><input id="ufee_${slug(u)}" type="number" min="0" step="10000" value="${unitFee(u)}" style="width:140px;padding:7px 9px"><button class="btn ghost" data-a="saveUnitFee" data-unit="${esc(u)}">${T("Simpan Tarif", "Save Rate")}</button></span>${unitSekHtml(u)}</div>`,
+          })()})</span><br><span class="mu" style="font-size:12.5px">${unitSummary(u)}</span></span><span style="display:flex;gap:8px;align-items:center"><span class="mu" style="font-size:13px">Rp</span><input id="ufee_${slug(u)}" type="number" min="0" step="10000" value="${unitFee(u)}" style="width:140px;padding:7px 9px"><label class="mu" style="font-size:12.5px;display:flex;align-items:center;gap:6px;margin:0">${T("berlaku mulai", "effective from")} <input id="ufrom_${slug(u)}" type="month" value="${ymd().slice(0, 7)}" style="padding:6px 8px"></label><button class="btn ghost" data-a="saveUnitFee" data-unit="${esc(u)}">${T("Simpan Tarif", "Save Rate")}</button></span>${unitSekHtml(u)}</div>`,
       )
       .join(
         "",
@@ -3826,7 +3880,8 @@ const iurMonths = (n) => {
 const rpShort = (n) =>
   n >= 1e6 ? (n / 1e6).toFixed(1).replace(".0", "") + " jt" : n >= 1e3 ? Math.round(n / 1e3) + " rb" : String(n);
 function iurHistoryData() {
-  const act = homeActS(),
+  const IU = curUnit === "all" ? null : curUnit,
+    act = activeS(),
     months = iurMonths(iurRange).reverse(); // bulan terbaru di kiri
   const paidBy = new Map();
   P.forEach((p) => {
@@ -3855,8 +3910,12 @@ function iurHistoryData() {
       const cells = months.map((mm) => {
         const ps = paidBy.get(mm);
         if (ps && ps.has(s.id)) return "paid";
-        const st = first.get(s.id);
-        const nf = st && mm >= st ? noFee(s, mm) : "";
+        // bulan pertama: bulan masuk (Tanggal mulai latihan / tanggal didaftarkan), atau absen / iuran pertama
+        const f0 = first.get(s.id),
+          jm = isYmd(s.masuk) ? s.masuk.slice(0, 7) : isYmd(s.daftar) && (!f0 || s.daftar.slice(0, 7) < f0) ? s.daftar.slice(0, 7) : "",
+          st = jm || f0;
+        const nf = st && mm >= st ? noFee(s, mm, IU) : "";
+        if (nf === "baru") return "na";
         if (nf) return nf === "libur" ? "free" : "cuti";
         if (st && mm >= st) {
           owe++;
@@ -3864,12 +3923,12 @@ function iurHistoryData() {
         }
         return "na";
       });
-      return { s, cells, owe, amt: months.reduce((t, mm, i) => t + (cells[i] === "due" ? dueOf(s, mm) : 0), 0) };
+      return { s, cells, owe, amt: months.reduce((t, mm, i) => t + (cells[i] === "due" ? dueOf(s, mm, IU) : 0), 0) };
     })
     .sort((a, b) => b.owe - a.owe || String(a.s.n).localeCompare(String(b.s.n)));
   const colTot = months.map((mm, i) => {
     const ps = rows.filter((r) => r.cells[i] === "paid");
-    return { n: ps.length, amt: ps.reduce((t, r) => t + paidAmt(r.s, mm), 0) };
+    return { n: ps.length, amt: ps.reduce((t, r) => t + paidAmt(r.s, mm, IU), 0) };
   });
   return {
     months,
@@ -3880,7 +3939,7 @@ function iurHistoryData() {
   };
 }
 function iurHistoryHtml() {
-  if (!homeActS().length) return "";
+  if (!activeS().length) return "";
   const h = iurHistoryData();
   const mLbl = (mm) => mm.slice(5) + "/" + mm.slice(2, 4);
   const cell = (c) =>
@@ -5296,10 +5355,12 @@ document.addEventListener("click", async (e) => {
       const uName = b.dataset.unit;
       const feeVal = +v("ufee_" + slug(uName));
       if (!(feeVal > 0)) return toast(T("Masukkan nominal iuran yang valid", "Enter a valid tuition amount"));
+      // bulan sebelum "berlaku mulai" tetap memakai tarif lama (rekap & tunggakan lama tidak berubah)
+      const dari = /^\d{4}-\d{2}$/.test(v("ufrom_" + slug(uName))) ? v("ufrom_" + slug(uName)) : ymd().slice(0, 7);
       await C("units")
         .doc(slug(uName))
-        .set({ ...unitKeep(uName), name: uName, fee: feeVal, updatedAt: new Date().toISOString() });
-      toast(T("Tarif ", "Rate for ") + uName + T(" diubah ke ", " updated to ") + rp(feeVal));
+        .set({ ...unitKeep(uName), name: uName, ...unitFeePatch(uName, feeVal, dari), updatedAt: new Date().toISOString() });
+      toast(T("Tarif ", "Rate for ") + uName + T(" diubah ke ", " updated to ") + rp(feeVal) + T(" mulai ", " from ") + fmtBulan(dari));
     } else if (a == "save") {
       const isFoto = document.getElementById("ff").checked;
       const _lh = v("flahir"),
@@ -5335,6 +5396,7 @@ document.addEventListener("click", async (e) => {
         kls,
         fee: customFee,
         feeU,
+        masuk: isYmd(v("fmasuk")) ? v("fmasuk") : "",
         a: ageOf(lahir, +v("fa") || 0),
         lahir,
         v: 2,
@@ -6170,15 +6232,21 @@ document.addEventListener("change", async (e) => {
   const was = !!(r && r.ids && r.ids[id]),
     now = t.checked;
   const ids = { ...((r && r.ids) || {}), [id]: now };
+  // nominal iuran per unit saat dicentang lunas (dibaca paidAmt): kenaikan tarif nanti tidak mengubah bulan ini
+  const stSnapS = !att && now ? S.find((x) => x.id === id) : null,
+    stSnap = stSnapS ? paidSnap(stSnapS, key) : null;
   if (r) r.ids = ids;
-  else colArr.push(att ? { id: key, date: key, ids } : { id: key, month: key, ids });
+  if (r && !att) r.amt = { ...(r.amt || {}), [id]: stSnap };
+  else colArr.push(att ? { id: key, date: key, ids } : { id: key, month: key, ids, amt: { [id]: stSnap } });
   draw();
   try {
     // hanya centang ini yang dikirim, jadi centang orang lain yang belum termuat di HP ini tidak tertimpa
     const res = await window.__mergeIds(
       att ? "attendance" : "payments",
       key,
-      att ? { date: key } : { month: key, updatedAt: ymd() + " " + hm() },
+      att
+        ? { date: key }
+        : { month: key, updatedAt: ymd() + " " + hm(), amt: { [id]: now && stSnap ? stSnap : null } },
       { [id]: now },
     );
     const stObj = S.find((s) => s.id === id),

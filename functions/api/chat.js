@@ -21,7 +21,7 @@ import * as allApi from "./all.js";
 import * as staffApi from "./staff.js";
 import * as portalApi from "./portal.js";
 import { llmChat, chatProvider } from "./_llm.js";
-import { liburOn, inCuti, iuranBulan, iuranMode, feeParts } from "./_libur.js";
+import { liburOn, inCuti, iuranBulan, iuranMode, feeParts, joinYmd } from "./_libur.js";
 import { helpText, searchHelp } from "./_help.js";
 
 const BELTS = ["Putih", "Kuning", "Kuning strip", "Hijau", "Hijau strip", "Biru", "Biru strip", "Merah", "Merah strip 1", "Merah strip 2", "Hitam"];
@@ -136,16 +136,17 @@ export function clubFacts(role, raw, today) {
   const mode = iuranMode((d.settings || []).find(x => x && x.id === "iuran"));
   // bulan yang bebas iuran penuh (libur dicentang / cuti, sesuai aturan klub) tidak dihitung tunggakan
   // murid 2 unit: bebas penuh hanya bila iuran semua unitnya hilang (libur satu unit tidak membebaskan unit lain)
-  const freeM = (st, m) => { const w = iuranBulan(peng, st, m, feeParts(st, d.units || []), mode).why; return w === "libur" || w === "cuti"; };
+  const freeM = (st, m) => { const w = iuranBulan(peng, st, m, feeParts(st, d.units || [], m), mode).why; return w === "libur" || w === "cuti" || w === "baru"; };
   const from30 = addDays(today, -30), ym = ymOf(today);
   // kehadiran 30 hari terakhir: sesi = tanggal ada murid unit itu yang hadir
   const unitOfId = new Map(students.map(st => [String(st.id), unitsOf(st)]));
-  const unitDates = new Map(), presentBy = new Map(), lastBy = new Map(), hadirOn = new Set();
+  const unitDates = new Map(), presentBy = new Map(), lastBy = new Map(), firstBy = new Map(), hadirOn = new Set();
   for (const a of attendance) {
     const date = String(a.date || a.id).slice(0, 10);
     const in30 = date >= from30 && date <= today;
     for (const id of truthyIds(a.ids)) {
       if (!lastBy.has(id) || lastBy.get(id) < date) lastBy.set(id, date);
+      if (!firstBy.has(id) || firstBy.get(id) > date) firstBy.set(id, date);
       if (!in30) continue;
       // hari libur latihan (pengumuman libur) tidak dihitung sebagai sesi, supaya kehadiran tidak turun karena libur
       const us = (unitOfId.get(id) || []).filter(u => !liburOn(peng, [u], date));
@@ -166,12 +167,15 @@ export function clubFacts(role, raw, today) {
   const list = students.map(st => {
     const id = String(st.id), us = unitsOf(st);
     const paidM = m => (payMonths.get(m) || new Set()).has(id) || (Array.isArray(st.paidMonths) && st.paidMonths.some(x => ymOf(x) === m));
-    const start = ymOf(st.sejak) || "0000-00";
+    // mulai latihan: masuk / daftar, atau absen / iuran pertama (bukan "sejak" = tanggal sabuk, berganti tiap naik sabuk)
+    const firstPaid = [...payMonths].filter(([, ids]) => ids.has(id)).map(([m]) => m).sort()[0] || "";
+    const from = joinYmd(st) || [firstBy.get(id) || "", firstPaid ? firstPaid + "-01" : ""].filter(Boolean).sort()[0] || "";
+    const start = ymOf(from) || "0000-00";
     // bulan libur bebas iuran dan bulan yang sebagian besar cuti tidak dihitung tunggakan
     const owed = role === "admin" && !st.cuti ? prevMonths(ym, 6).filter(m => m >= start && (m === ym || payMonths.has(m)) && !paidM(m) && !freeM(st, m)) : [];
     // sesi murid ini: tanggal latihan unitnya, tanpa sebelum mulai berlatih dan tanpa masa cuti (hari ia hadir tetap dihitung)
     const ds = new Set();
-    for (const u of us) for (const d of unitDates.get(u) || []) if ((d >= String(st.sejak || "") && !inCuti(st, d)) || hadirOn.has(id + "|" + d)) ds.add(d);
+    for (const u of us) for (const d of unitDates.get(u) || []) if ((d >= from && !inCuti(st, d)) || hadirOn.has(id + "|" + d)) ds.add(d);
     return { st, id, us, ses: ds.size, hadir: presentBy.get(id) || 0, last: lastBy.get(id) || "", evalDate: lastEval.get(id) || "", owed };
   });
   return { list, ym, mode, unitSes: new Map([...unitDates].map(([u, ds]) => [u, ds.size])) };
@@ -266,8 +270,8 @@ export function quickAnswer(role, raw, q, today) {
 
 // Bulan iuran anak yang belum lunas: hanya sejak anak mulai berlatih, sampai bulan ini, maks. 6 bulan terakhir
 function unpaidMonths(raw, today) {
-  const st = raw.student || {}, start = ymOf(st.sejak) || "0000-00", ym = ymOf(today);
-  return (raw.payments || []).filter(p => !p.lunas && !p.libur && !p.cuti && String(p.month) >= start && String(p.month) <= ym).map(p => String(p.month)).slice(-6);
+  const st = raw.student || {}, start = ymOf(joinYmd(st)) || "0000-00", ym = ymOf(today);
+  return (raw.payments || []).filter(p => !p.lunas && !p.libur && !p.cuti && !p.baru && String(p.month) >= start && String(p.month) <= ym).map(p => String(p.month)).slice(-6);
 }
 
 export function portalContext(raw, today) {
@@ -282,8 +286,8 @@ export function portalContext(raw, today) {
   const hadir = att.filter(a => a.h).map(a => a.d).sort();
   const h30 = hadir.filter(x => x >= addDays(today, -30) && x <= today);
   L.push(`Kehadiran: ${h30.length}x dalam 30 hari terakhir, total ${hadir.length}x tercatat. Tanggal hadir terakhir: ${hadir.slice(-8).join(", ") || "-"}`);
-  const start = ymOf(st.sejak) || "0000-00", ymNow = ymOf(today);
-  const pays = (raw.payments || []).filter(p => String(p.month) >= start && String(p.month) <= ymNow).slice(-6).map(p => `${p.month} ${p.lunas ? "lunas" : p.libur ? "libur (tidak ditagih)" : p.cuti ? "cuti (tidak ditagih)" : "belum"}`);
+  const start = ymOf(joinYmd(st)) || "0000-00", ymNow = ymOf(today);
+  const pays = (raw.payments || []).filter(p => String(p.month) >= start && String(p.month) <= ymNow).slice(-6).map(p => `${p.month} ${p.lunas ? "lunas" : p.libur ? "libur (tidak ditagih)" : p.cuti ? "cuti (tidak ditagih)" : p.baru ? "belum mulai latihan (tidak ditagih)" : "belum"}`);
   if (pays.length) L.push("Iuran" + (st.cuti ? " (anak sedang cuti, tidak ditagih selama cuti)" : "") + ": " + pays.join(", "));
   const evs = (raw.evaluations || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 3)
     .map(e => `${s(e.date, 10)} oleh ${s(e.coach, 40)}: ` + Object.entries(e).filter(([k, v]) => !["id", "date", "coach"].includes(k) && (typeof v === "number" || (typeof v === "string" && v))).map(([k, v]) => `${s(k, 14)} ${s(v, 160)}`).join(", "));
