@@ -899,10 +899,13 @@ const liburPill = (s) => {
   const t = ymd(),
     u = liburAktif(Um, unitsOf(s), t);
   if (!u) return "";
+  // unit asal libur ikut ditulis, supaya pengumuman yang salah unit langsung kelihatan
   const lbl =
-    u.liburDari <= t
+    (u.liburDari <= t
       ? T("Libur s/d", "Break until") + " " + fmtTgl(u.liburSampai)
-      : T("Libur", "Break") + " " + fmtRange(u.liburDari, u.liburSampai);
+      : T("Libur", "Break") + " " + fmtRange(u.liburDari, u.liburSampai)) +
+    " · " +
+    (u.unit && unitsOf(s).length < 2 ? u.unit : u.unit ? T("semua unitnya", "all its units") : T("semua unit", "all units"));
   return ` <span class="pill leave" title="${esc(T("Dari pengumuman libur" + (u.unit ? " unit " + u.unit : " semua unit") + ". Murid tetap aktif, tidak perlu dicutikan: kehadiran tidak turun dan jadwal melompati hari libur.", "From a break announcement" + (u.unit ? " for unit " + u.unit : " for all units") + ". The student stays active, no need for leave: attendance does not drop and the schedule skips break days."))}">🏖️ ${esc(lbl)}</span>`;
 };
 // Catatan di atas daftar murid: unit mana yang sedang / akan libur dan berapa murid aktifnya
@@ -2680,7 +2683,14 @@ V.dash = () => {
           if (!_su.some((u) => us.has(u))) return false;
           if (x.ids[s.id]) return true;
           const d = String(x.id).slice(0, 10);
-          return !(from && d < from) && !inCuti(s, d) && !liburOn(Um, unitsOf(s), d);
+          // libur dimaafkan hanya bila semua unit murid yang latihan di sesi itu sedang libur
+          return (
+            !(from && d < from) &&
+            !inCuti(s, d) &&
+            !unitsOf(s)
+              .filter((u) => us.has(slug(u)))
+              .every((u) => liburOn(Um, [u], d))
+          );
         })
         .map((r) => r[0]);
       const l2 = mine.slice(-2);
@@ -3039,7 +3049,7 @@ V.umum = () => {
     need() +
     `<div class="top"><div><h1>📢 ${T("Pengumuman", "Announcements")}</h1><span class="mu">${T("Tampil di atas Portal Orang Tua dan Dashboard selama tanggal berlaku.", "Shown at the top of the Parent Portal and Dashboard while active.")}</span></div></div>` +
     (() => {
-      const _f = `<div class="sec"><h2>${e.id ? T("Ubah pengumuman", "Edit announcement") : T("Buat pengumuman", "New announcement")}</h2><label class="tg" style="margin:0 0 12px"><input type="checkbox" id="umLibur" ${e.libur ? "checked" : ""}> 🏖️ ${T("Ini pengumuman libur latihan", "This is a training break")}</label><div class="f"><div><label for="umJudul">${T("Judul", "Title")}</label><input id="umJudul" type="text" maxlength="120" value="${esc(e.judul || "")}" placeholder="${T("Contoh: Libur latihan 25 Desember", "e.g. No training on 25 December")}"></div><div><label for="umUnit">${T("Untuk unit", "For unit")}</label><select id="umUnit"><option value="">${T("Semua unit", "All units")}</option>${units.map((u) => `<option value="${esc(u)}" ${e.unit === u ? "selected" : ""}>${esc(u)}</option>`).join("")}</select></div>${
+      const _f = `<div class="sec"><h2>${e.id ? T("Ubah pengumuman", "Edit announcement") : T("Buat pengumuman", "New announcement")}</h2><label class="tg" style="margin:0 0 12px"><input type="checkbox" id="umLibur" ${e.libur ? "checked" : ""}> 🏖️ ${T("Ini pengumuman libur latihan", "This is a training break")}</label><div class="f"><div><label for="umJudul">${T("Judul", "Title")}</label><input id="umJudul" type="text" maxlength="120" value="${esc(e.judul || "")}" placeholder="${T("Contoh: Libur latihan 25 Desember", "e.g. No training on 25 December")}"></div><div><label for="umUnit">${T("Untuk unit", "For unit")}</label><select id="umUnit"><option value="">${T("Semua unit", "All units")}</option>${(e.unit && !units.some((u) => unitEq(u, e.unit)) ? [...units, e.unit] : units).map((u) => `<option value="${esc(u)}" ${e.unit && unitEq(e.unit, u) ? "selected" : ""}>${esc(u)}</option>`).join("")}</select></div>${
         e.libur
           ? `<div><label for="umLDari">${T("Libur dari", "Break from")}</label><input id="umLDari" type="date" value="${esc(e.liburDari || today)}"></div><div><label for="umLSampai">${T("Libur sampai (hari terakhir libur)", "Break until (last day off)")}</label><input id="umLSampai" type="date" value="${esc(e.liburSampai || e.liburDari || today)}"></div><div><label for="umMulai">${T("Umumkan mulai", "Announce from")}</label><input id="umMulai" type="date" value="${esc(e.mulai || today)}"></div>`
           : `<div><label for="umMulai">${T("Tampil mulai", "Show from")}</label><input id="umMulai" type="date" value="${esc(e.mulai || today)}"></div><div><label for="umSampai">${T("Tampil sampai", "Show until")}</label><input id="umSampai" type="date" value="${esc(e.sampai || addDays(today, 7))}"></div>`

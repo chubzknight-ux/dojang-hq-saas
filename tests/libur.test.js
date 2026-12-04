@@ -201,5 +201,12 @@ test("klien: tanda libur di daftar murid (sedang berjalan / sudah diumumkan, per
   assert.equal(c.liburAktif(L, ["Utama"], "2026-12-10"), null, "unit lain tidak ditandai");
   assert.equal(c.liburAktif(L, ["Utama"], "2026-12-16").id, "b", "libur semua unit setelah diumumkan");
   assert.equal(c.liburAktif(L, ["Utama"], "2026-12-27"), null, "libur sudah selesai");
-  assert.equal(c.liburAktif(L, ["Utama", "Chevalier"], "2026-12-18").id, "a", "unit tambahan ikut, yang paling dekat dulu");
+  // murid 2 unit (mis. Terazza + Chevalier): masih latihan di unit yang tidak libur → tidak ditandai libur
+  assert.equal(c.liburAktif(L, ["Utama", "Chevalier"], "2026-12-18"), null, "Chevalier libur, Utama tetap latihan");
+  assert.equal(c.liburAktif(L, ["Chevalier", "Utama"], "2026-12-25").id, "b", "libur semua unit: ditandai");
+  const L2 = [L[0], { id: "t", libur: true, unit: "Terazza", mulai: "2026-12-01", liburDari: "2026-12-08", liburSampai: "2026-12-31" }];
+  const both = c.liburAktif(L2, ["Terazza", "Chevalier"], "2026-12-10");
+  assert.deepEqual([both.id, both.liburDari, both.liburSampai], ["a", "2026-12-08", "2026-12-20"], "kedua unit libur: irisan tanggalnya");
+  const L3 = [L[0], { ...L2[1], liburDari: "2026-12-21", liburSampai: "2026-12-31" }];
+  assert.equal(c.liburAktif(L3, ["Terazza", "Chevalier"], "2026-12-10"), null, "libur kedua unit tidak bersamaan");
 });
