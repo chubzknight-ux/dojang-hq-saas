@@ -895,15 +895,16 @@ const uTag = (s) =>
       : "") + klsPill(s);
 // Tanda libur di baris murid: murid unit yang sedang libur tetap aktif (tidak perlu dicutikan),
 // tanda ini menunjukkan liburnya sudah ditangani (kehadiran tidak turun, jadwal melompati libur, iuran sesuai pengumuman).
+// Hanya muncul pada hari-hari libur itu sendiri; sebelum tanggal libur mulai murid tetap latihan seperti biasa.
 const liburPill = (s) => {
   const t = ymd(),
     u = liburAktif(Um, unitsOf(s), t);
   if (!u) return "";
   // unit asal libur ikut ditulis, supaya pengumuman yang salah unit langsung kelihatan
   const lbl =
-    (u.liburDari <= t
-      ? T("Libur s/d", "Break until") + " " + fmtTgl(u.liburSampai)
-      : T("Libur", "Break") + " " + fmtRange(u.liburDari, u.liburSampai)) +
+    T("Libur s/d", "Break until") +
+    " " +
+    fmtTgl(u.liburSampai) +
     " · " +
     (u.unit && unitsOf(s).length < 2 ? u.unit : u.unit ? T("semua unitnya", "all its units") : T("semua unit", "all units"));
   return ` <span class="pill leave" title="${esc(T("Dari pengumuman libur" + (u.unit ? " unit " + u.unit : " semua unit") + ". Murid tetap aktif, tidak perlu dicutikan: kehadiran tidak turun dan jadwal melompati hari libur.", "From a break announcement" + (u.unit ? " for unit " + u.unit : " for all units") + ". The student stays active, no need for leave: attendance does not drop and the schedule skips break days."))}">🏖️ ${esc(lbl)}</span>`;
@@ -913,7 +914,7 @@ const liburNoteMur = (act) => {
   const t = ymd(),
     seen = new Map();
   act.forEach((s) => {
-    const u = liburAktif(Um, unitsOf(s), t);
+    const u = liburAktif(Um, unitsOf(s), t, true);
     if (!u) return;
     const k = u.id || u.liburDari + "|" + u.unit;
     if (!seen.has(k)) seen.set(k, { u, n: 0 });
@@ -923,7 +924,9 @@ const liburNoteMur = (act) => {
   return `<div class="note" role="note" style="margin:10px 0 0">${[...seen.values()]
     .map(
       ({ u, n }) =>
-        `🏖️ <b>${esc(u.unit ? T("Unit " + u.unit, u.unit + " unit") : T("Semua unit", "All units"))}</b> ${esc(u.liburDari <= t ? T("libur s/d " + fmtTgl(u.liburSampai), "on break until " + fmtTgl(u.liburSampai)) : T("libur " + fmtRange(u.liburDari, u.liburSampai), "break " + fmtRange(u.liburDari, u.liburSampai)))}: ${n} ${T("murid tetap aktif, tidak perlu dicutikan.", "students stay active, no need to put them on leave.")}`,
+        u.liburDari <= t
+          ? `🏖️ <b>${esc(u.unit ? T("Unit " + u.unit, u.unit + " unit") : T("Semua unit", "All units"))}</b> ${esc(T("libur s/d " + fmtTgl(u.liburSampai), "on break until " + fmtTgl(u.liburSampai)))}: ${n} ${T("murid tetap aktif, tidak perlu dicutikan.", "students stay active, no need to put them on leave.")}`
+          : `🗓️ <b>${esc(u.unit ? T("Unit " + u.unit, u.unit + " unit") : T("Semua unit", "All units"))}</b> ${esc(T("akan libur " + fmtRange(u.liburDari, u.liburSampai), "will be on break " + fmtRange(u.liburDari, u.liburSampai)))}: ${n} ${T("murid tetap latihan seperti biasa sampai tanggal itu.", "students keep training as usual until then.")}`,
     )
     .join("<br>")}<br><span class="mu" style="font-size:12.5px">${T("Selama libur kehadiran tidak turun dan jadwal melompati hari libur. Iuran mengikuti centang di pengumuman. Untuk cuti per anak (alasan pribadi), pakai Cutikan beberapa murid.", "During the break attendance does not drop and the schedule skips break days. Tuition follows the ticks in the announcement. For individual leave (personal reasons), use Put several on leave.")}</span></div>`;
 };
@@ -3033,7 +3036,12 @@ const umLiburBox = (e, today) => {
   if (!e.libur) return "";
   const ms = monthsIn(e.liburDari || today, e.liburSampai || e.liburDari || today),
     sel = umBebasSel({ ...e, liburDari: e.liburDari || today, liburSampai: e.liburSampai || e.liburDari || today });
-  return `<div class="note" style="margin-top:12px"><b>${T("Selama libur, otomatis:", "During the break, automatically:")}</b><br>✓ ${T("Tanggal libur tidak dihitung sebagai sesi, jadi persentase kehadiran murid tidak turun", "Break days are not counted as sessions, so attendance does not drop")}<br>✓ ${T("Kelas berikutnya di Dashboard & Portal melompati hari libur", "Next class on the Dashboard & Portal skips break days")}<br>✓ ${T("Pengumuman hilang sendiri setelah hari terakhir libur", "The announcement disappears after the last day off")}<br>✓ ${T("Murid tidak perlu dicutikan", "No need to put students on leave")}${ms.length ? `<div style="margin-top:10px">${iuranMode() === "prorata" ? `<b>${T("Potong iuran bulan:", "Reduce tuition for:")}</b> <span class="mu" style="font-size:12.5px">(${T("centang bila hari libur di bulan itu tidak ditagih; iuran dipotong pro-rata per hari", "tick if break days in that month are not billed; tuition is pro-rated per day")})</span>` : `<b>${T("Bebas iuran bulan:", "No tuition for:")}</b> <span class="mu" style="font-size:12.5px">(${T("centang bila iuran bulan itu tidak ditagih", "tick if that month is not billed")})</span>`}<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${ms.map((x) => `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-umbebas="${x.m}" ${sel.includes(x.m) ? "checked" : ""}> ${esc(fmtBulan(x.m))}${x.full ? "" : ` <span class="mu" style="font-size:12px">(${T("sebagian", "partial")})</span>`}</label>`).join("")}</div></div>` : ""}</div>`;
+  // ringkasan tanggal: supaya jelas kapan libur mulai (sebelum itu latihan tetap seperti biasa)
+  const sum =
+    isYmd(e.liburDari) && isYmd(e.liburSampai) && e.liburSampai >= e.liburDari
+      ? `<div style="margin-bottom:8px">🗓️ <b>${T("Libur", "Break")} ${esc(fmtRange(e.liburDari, e.liburSampai))}</b> (${Math.round((Date.parse(e.liburSampai) - Date.parse(e.liburDari)) / 864e5) + 1} ${T("hari", "days")})${e.liburDari > today ? ". " + T("Sebelum " + fmtTgl(e.liburDari) + " latihan tetap seperti biasa dan murid tidak ditandai libur.", "Before " + fmtTgl(e.liburDari) + " training continues as usual and students are not marked as on break.") : ""}</div>`
+      : `<div style="margin-bottom:8px;color:var(--rd)">🗓️ ${T("Isi tanggal libur dari & sampai.", "Fill in the break start & end dates.")}</div>`;
+  return `<div class="note" style="margin-top:12px">${sum}<b>${T("Selama libur, otomatis:", "During the break, automatically:")}</b><br>✓ ${T("Tanggal libur tidak dihitung sebagai sesi, jadi persentase kehadiran murid tidak turun", "Break days are not counted as sessions, so attendance does not drop")}<br>✓ ${T("Kelas berikutnya di Dashboard & Portal melompati hari libur", "Next class on the Dashboard & Portal skips break days")}<br>✓ ${T("Pengumuman hilang sendiri setelah hari terakhir libur", "The announcement disappears after the last day off")}<br>✓ ${T("Murid tidak perlu dicutikan", "No need to put students on leave")}${ms.length ? `<div style="margin-top:10px">${iuranMode() === "prorata" ? `<b>${T("Potong iuran bulan:", "Reduce tuition for:")}</b> <span class="mu" style="font-size:12.5px">(${T("centang bila hari libur di bulan itu tidak ditagih; iuran dipotong pro-rata per hari", "tick if break days in that month are not billed; tuition is pro-rated per day")})</span>` : `<b>${T("Bebas iuran bulan:", "No tuition for:")}</b> <span class="mu" style="font-size:12.5px">(${T("centang bila iuran bulan itu tidak ditagih", "tick if that month is not billed")})</span>`}<div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${ms.map((x) => `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" data-umbebas="${x.m}" ${sel.includes(x.m) ? "checked" : ""}> ${esc(fmtBulan(x.m))}${x.full ? "" : ` <span class="mu" style="font-size:12px">(${T("sebagian", "partial")})</span>`}</label>`).join("")}</div></div>` : ""}</div>`;
 };
 V.umum = () => {
   const units = getUnits(),
@@ -3051,7 +3059,7 @@ V.umum = () => {
     (() => {
       const _f = `<div class="sec"><h2>${e.id ? T("Ubah pengumuman", "Edit announcement") : T("Buat pengumuman", "New announcement")}</h2><label class="tg" style="margin:0 0 12px"><input type="checkbox" id="umLibur" ${e.libur ? "checked" : ""}> 🏖️ ${T("Ini pengumuman libur latihan", "This is a training break")}</label><div class="f"><div><label for="umJudul">${T("Judul", "Title")}</label><input id="umJudul" type="text" maxlength="120" value="${esc(e.judul || "")}" placeholder="${T("Contoh: Libur latihan 25 Desember", "e.g. No training on 25 December")}"></div><div><label for="umUnit">${T("Untuk unit", "For unit")}</label><select id="umUnit"><option value="">${T("Semua unit", "All units")}</option>${(e.unit && !units.some((u) => unitEq(u, e.unit)) ? [...units, e.unit] : units).map((u) => `<option value="${esc(u)}" ${e.unit && unitEq(e.unit, u) ? "selected" : ""}>${esc(u)}</option>`).join("")}</select></div>${
         e.libur
-          ? `<div><label for="umLDari">${T("Libur dari", "Break from")}</label><input id="umLDari" type="date" value="${esc(e.liburDari || today)}"></div><div><label for="umLSampai">${T("Libur sampai (hari terakhir libur)", "Break until (last day off)")}</label><input id="umLSampai" type="date" value="${esc(e.liburSampai || e.liburDari || today)}"></div><div><label for="umMulai">${T("Umumkan mulai", "Announce from")}</label><input id="umMulai" type="date" value="${esc(e.mulai || today)}"></div>`
+          ? `<div><label for="umLDari">${T("Libur dari", "Break from")}</label><input id="umLDari" type="date" value="${esc(e.liburDari || "")}"></div><div><label for="umLSampai">${T("Libur sampai (hari terakhir libur)", "Break until (last day off)")}</label><input id="umLSampai" type="date" value="${esc(e.liburSampai || "")}"></div><div><label for="umMulai">${T("Umumkan mulai", "Announce from")}</label><input id="umMulai" type="date" value="${esc(e.mulai || today)}"></div>`
           : `<div><label for="umMulai">${T("Tampil mulai", "Show from")}</label><input id="umMulai" type="date" value="${esc(e.mulai || today)}"></div><div><label for="umSampai">${T("Tampil sampai", "Show until")}</label><input id="umSampai" type="date" value="${esc(e.sampai || addDays(today, 7))}"></div>`
       }</div>${umLiburBox(e, today)}<label for="umIsi" style="display:block;margin-top:10px">${T("Isi pengumuman", "Message")}</label><textarea id="umIsi" rows="4" maxlength="1500" style="width:100%;box-sizing:border-box" placeholder="${T("Tulis informasinya di sini...", "Write the details here...")}">${esc(e.isi || "")}</textarea><p style="display:flex;gap:10px;flex-wrap:wrap;margin:12px 0 0"><button class="btn" data-a="umSave">${e.id ? T("Simpan perubahan", "Save changes") : T("Terbitkan", "Publish")}</button>${e.id ? `<button class="btn ghost" data-a="umCancel">${T("Batal", "Cancel")}</button>` : ""}</p></div>`,
         _l = `<div class="sec"><h2>${T("Daftar pengumuman", "All announcements")} (${list.length})</h2>${list.length ? list.map(row).join("") : `<p class="mu">${T("Belum ada pengumuman.", "No announcements yet.")}</p>`}</div>`;
@@ -5442,8 +5450,8 @@ document.addEventListener("click", async (e) => {
       if (libur && (!isYmd(liburDari) || !isYmd(liburSampai) || liburSampai < liburDari))
         return toast(
           T(
-            "Periksa tanggal libur (sampai tidak boleh sebelum dari)",
-            "Check the break dates (end cannot be before start)",
+            "Isi tanggal libur dari & sampai (sampai tidak boleh sebelum dari)",
+            "Fill in the break start & end dates (end cannot be before start)",
           ),
         );
       // pengumuman libur: tampil sejak diumumkan sampai hari terakhir libur
@@ -6288,6 +6296,8 @@ const __UMF = {
     // rentang libur berubah: perbarui pilihan bulan bebas iuran
     if (ev === "change" && (k === "liburDari" || k === "liburSampai")) {
       if (k === "liburDari" && (!d.liburSampai || d.liburSampai < t.value)) d.liburSampai = t.value;
+      // isi "sampai" dulu: "dari" ikut tanggal itu (libur 1 hari), bukan diam-diam hari ini
+      if (k === "liburSampai" && t.value && (!d.liburDari || d.liburDari > t.value)) d.liburDari = t.value;
       draw();
     }
   }),

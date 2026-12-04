@@ -196,10 +196,13 @@ test("klien: tanda libur di daftar murid (sedang berjalan / sudah diumumkan, per
     { id: "b", libur: true, unit: "", mulai: "2026-12-15", liburDari: "2026-12-24", liburSampai: "2026-12-26" },
     { id: "x", libur: true, unit: "Chevalier", mulai: "2026-11-01", liburDari: "2026-11-05", liburSampai: "2026-11-06" },
   ];
-  assert.equal(c.liburAktif(L, ["chevalier "], "2026-12-03").id, "a", "sudah diumumkan, belum mulai");
+  assert.equal(c.liburAktif(L, ["chevalier "], "2026-12-03"), null, "belum mulai: murid belum ditandai libur");
+  assert.equal(c.liburAktif(L, ["chevalier "], "2026-12-03", true).id, "a", "catatan 'akan libur': sudah diumumkan, belum mulai");
+  assert.equal(c.liburAktif(L, ["Chevalier"], "2026-12-05").id, "a", "hari pertama libur");
   assert.equal(c.liburAktif(L, ["Chevalier"], "2026-12-10").id, "a", "sedang libur");
   assert.equal(c.liburAktif(L, ["Utama"], "2026-12-10"), null, "unit lain tidak ditandai");
-  assert.equal(c.liburAktif(L, ["Utama"], "2026-12-16").id, "b", "libur semua unit setelah diumumkan");
+  assert.equal(c.liburAktif(L, ["Utama"], "2026-12-16"), null, "libur semua unit diumumkan, belum mulai");
+  assert.equal(c.liburAktif(L, ["Utama"], "2026-12-16", true).id, "b");
   assert.equal(c.liburAktif(L, ["Utama"], "2026-12-27"), null, "libur sudah selesai");
   // murid 2 unit (mis. Terazza + Chevalier): masih latihan di unit yang tidak libur → tidak ditandai libur
   assert.equal(c.liburAktif(L, ["Utama", "Chevalier"], "2026-12-18"), null, "Chevalier libur, Utama tetap latihan");

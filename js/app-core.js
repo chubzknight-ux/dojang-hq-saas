@@ -373,13 +373,14 @@ const monthsIn = (a, b) => {
 };
 const ymdOf = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 const fmtRange = (a, b) => (a === b ? fmtTgl(a) : fmtTgl(a) + " – " + fmtTgl(b));
-// Libur yang perlu ditandai di daftar murid untuk unit-unit `units`: sedang berjalan, atau sudah diumumkan
-// (tanggal tampil sudah mulai) dan belum selesai. Yang paling dekat lebih dulu; null bila tidak ada.
+// Libur unit-unit `units` yang SEDANG berjalan hari ini (tanda di baris murid). Dengan `ahead`, ikut juga libur
+// yang sudah diumumkan (tanggal tampil sudah mulai) tapi belum mulai: hanya untuk catatan "akan libur".
+// Yang paling dekat lebih dulu; null bila tidak ada.
 // Murid yang ikut beberapa unit baru ditandai bila SEMUA unitnya libur bersamaan (masih latihan di unit lain =
 // tidak libur); rentangnya irisan libur unit-unit itu.
-const liburAktif = (list, units, today) => {
+const liburAktif = (list, units, today, ahead) => {
   const L = liburOf(list).filter(
-    (u) => u.liburSampai >= today && (u.liburDari <= today || String(u.mulai || "9999") <= today),
+    (u) => u.liburSampai >= today && (u.liburDari <= today || (ahead && String(u.mulai || "9999") <= today)),
   );
   const one = (x) =>
     L.filter((u) => !u.unit || unitEq(x, u.unit)).sort((a, b) => a.liburDari.localeCompare(b.liburDari))[0] || null;
