@@ -7261,7 +7261,8 @@ async function loadPose(progress) {
       );
       let mod = null,
         base = "";
-      for (const ver of ["0.10.14", "latest"]) {
+      // hanya versi yang dikunci: ini kode yang dijalankan di halaman admin (token login ada di sini), jadi tidak boleh ikut "latest"
+      for (const ver of ["0.10.14"]) {
         try {
           base = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + ver;
           mod = await _tmo(import(base + "/vision_bundle.mjs"), 20000, "timeout");
