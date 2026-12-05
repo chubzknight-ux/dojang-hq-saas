@@ -46,8 +46,7 @@ test(`${N} skenario acak: hitungan aplikasi == server, dan aturan akal sehat ber
   for (let seed = 1; seed <= N; seed++) {
     const { st, parts, list, mode } = scenario(seed);
     for (const m of MONTHS) {
-      const arg = parts.length > 1 ? parts : parts;
-      const c = plain(client.iuranBulan(list, st, m, arg, mode)), s = plain(server.iuranBulan(list, st, m, arg, mode));
+      const c = plain(client.iuranBulan(list, st, m, parts, mode)), s = plain(server.iuranBulan(list, st, m, parts, mode));
       const tag = `seed ${seed} ${m} ${mode} ${JSON.stringify({ st, parts, list })}`;
       assert.deepEqual(c, s, "aplikasi != server: " + tag);
       const full = parts.reduce((t, p) => t + p.fee, 0);
@@ -61,9 +60,9 @@ test(`${N} skenario acak: hitungan aplikasi == server, dan aturan akal sehat ber
       if (st.masuk && m < st.masuk.slice(0, 7)) assert.equal(c.amt, 0, "sebelum masuk tidak ditagih: " + tag);
       // menambah cuti / libur tidak pernah menaikkan tagihan
       const more = { ...st, cutiHist: [...(st.cutiHist || []), { dari: ymd(m, 1), sampai: ymd(m, 28) }] };
-      assert.ok(plain(client.iuranBulan(list, more, m, arg, mode)).amt <= c.amt, "tambah cuti menaikkan tagihan: " + tag);
+      assert.ok(plain(client.iuranBulan(list, more, m, parts, mode)).amt <= c.amt, "tambah cuti menaikkan tagihan: " + tag);
       const lib = [...list, { libur: true, liburDari: ymd(m, 1), liburSampai: ymd(m, 28), unit: "", bebasIuran: [m] }];
-      assert.ok(plain(client.iuranBulan(lib, st, m, arg, mode)).amt <= c.amt, "tambah libur menaikkan tagihan: " + tag);
+      assert.ok(plain(client.iuranBulan(lib, st, m, parts, mode)).amt <= c.amt, "tambah libur menaikkan tagihan: " + tag);
       // tarif Rp0 di sebuah unit tidak pernah membuat tagihan unit itu > 0
       (c.parts || []).forEach((p) => { if (!p.full) assert.equal(p.amt, 0, "unit gratis tetap gratis: " + tag); });
     }
@@ -76,13 +75,11 @@ test("murid 2 unit: libur satu unit tidak membebaskan unit lain (semua skenario 
     if (parts.length < 2 || st.cutiHist || st.cuti || st.masuk) continue;
     for (const m of MONTHS) {
       const r = plain(client.iuranBulan(list, st, m, parts, mode));
-      const free = (u) => plain(client.iuranBulan(list, st, m, [{ u, fee: 100000 }], mode)).amt === 0;
       // bila sebuah unit tidak libur sama sekali di bulan itu, bagiannya harus tetap tagihan penuh
       parts.forEach((p) => {
         const hit = list.some((l) => Array.isArray(l.bebasIuran) && l.bebasIuran.includes(m) && (!l.unit || l.unit.toLowerCase() === p.u.toLowerCase()));
         if (!hit && p.fee) assert.equal(r.parts.find((x) => x.u === p.u).amt, p.fee, `seed ${seed + 50000} ${m} unit ${p.u} tidak libur tapi dipotong`);
       });
-      void free;
     }
   }
 });

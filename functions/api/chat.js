@@ -95,7 +95,7 @@ export function clubContext(role, raw, today) {
 
   const F = clubFacts(role, raw, today);
   if (F.unitSes.size) L.push("Sesi latihan tercatat 30 hari terakhir: " + [...F.unitSes].map(([u, n]) => `${u} ${n} sesi`).join(", "));
-  const active = F.list.filter(x => !x.st.cuti), cuti = F.list.filter(x => x.st.cuti && !isKel(x.st)).length;
+  const active = F.list.filter(x => !x.st.cuti), cuti = F.list.filter(x => isCutiOnly(x.st)).length;
   L.push(`Murid aktif: ${active.length}${cuti ? `, cuti: ${cuti}` : ""}${(d.students || []).length > MAX_STUDENTS ? ` (ditampilkan ${MAX_STUDENTS} pertama)` : ""}`);
   if (showPay) L.push(`Iuran ${ym}: ${active.filter(x => !x.owed.includes(ym)).length} dari ${active.length} murid aktif sudah bayar atau bebas iuran. Aturan iuran saat cuti/libur di klub ini: ${F.mode === "prorata" ? "PRO-RATA (iuran dipotong per hari cuti + hari libur bulan yang dicentang, dibulatkan Rp 1.000)" : "SEPARUH BULAN (bulan bebas iuran bila cuti minimal separuh bulan atau dicentang di pengumuman libur)"}`);
   L.push("Daftar murid (nama · unit · sabuk · usia · kelas sekolah · hadir 30 hari / sesi unit · terakhir hadir · nilai · status" + (showPay ? " · iuran" : "") + "):");
@@ -134,6 +134,7 @@ export function clubContext(role, raw, today) {
 // Angka per murid (dipakai ringkasan untuk AI dan jawaban cepat tanpa AI). owed hanya diisi untuk admin.
 // murid berhenti dari klub (disimpan sebagai cuti + keluar)
 const isKel = st => !!(st && st.keluar && st.keluar !== "false");
+const isCutiOnly = st => !!st.cuti && !isKel(st);
 export function clubFacts(role, raw, today) {
   const d = role === "pelatih" ? raw : (raw.data || {});
   const students = (d.students || []).slice(0, MAX_STUDENTS);
@@ -237,7 +238,7 @@ export function quickAnswer(role, raw, q, today) {
     if (is("jumlah")) {
       const per = new Map();
       for (const x of act) for (const u of x.us) per.set(u, (per.get(u) || 0) + 1);
-      const cuti = F.list.filter(x => x.st.cuti && !isKel(x.st)).length;
+      const cuti = F.list.filter(x => isCutiOnly(x.st)).length;
       return `Murid aktif: ${act.length}${cuti ? ` (ditambah ${cuti} cuti)` : ""}.` + (per.size > 1 ? "\nPer unit:\n" + [...per].map(([u, n]) => `- ${u}: ${n}`).join("\n") : "");
     }
     if (is("umum")) {

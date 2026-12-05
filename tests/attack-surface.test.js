@@ -66,7 +66,7 @@ test("token portal: hanya anaknya; tidak bisa dipakai untuk murid / klub lain, a
   assert.equal((await call("GET", "/api/portal?id=kid-m", { headers: tg })).status, 401, "token Garuda ke murid Macan");
   assert.equal((await call("GET", "/api/portal?id=kid-g", { headers: { "X-Portal-Token": tg["X-Portal-Token"].slice(0, -3) + "AAA" } })).status, 401, "tanda tangan dirusak");
   // token dengan isi diubah (ganti id) tidak lolos tanda tangan
-  const [p, sig] = tg["X-Portal-Token"].split(".");
+  const sig = tg["X-Portal-Token"].split(".")[1];
   const forged = Buffer.from(JSON.stringify({ ids: ["kid-m"], c: "macan", exp: Date.now() + 1e9 })).toString("base64url") + "." + sig;
   assert.equal((await call("GET", "/api/portal?id=kid-m", { headers: { "X-Portal-Token": forged } })).status, 401, "token palsu");
   // token portal bukan token admin: tidak membuka data admin
@@ -101,7 +101,7 @@ test("payload nakal: ID / koleksi aneh, prototype pollution, JSON bukan objek, b
   // clubId / adminPin di body murid tidak mengubah kepemilikan
   assert.equal((await put("/api/docs/students/own", { n: "own", clubId: "macan", adminPin: "x" })).status, 200);
   const mine = (await call("GET", "/api/all", { headers: G })).body.data.students.find((s) => s.id === "own");
-  assert.ok(mine && !("adminPin" in mine) || mine, "tersimpan di klub sendiri");
+  assert.ok(mine, "tersimpan di klub sendiri");
   const other = (await call("GET", "/api/all", { headers: (await login2(call)) })).body.data.students;
   assert.ok(!other.some((s) => s.id === "own"), "tidak muncul di klub yang disebut clubId palsu");
 });

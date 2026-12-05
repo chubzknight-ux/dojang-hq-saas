@@ -1737,6 +1737,8 @@ function draw() {
     if (ROLE !== "owner") lockStaffUI();
   } catch (err) {
     console.error("Dojang HQ render error:", err);
+    // error tampilan yang sudah ditangkap di sini tidak sampai ke window.onerror: laporkan ke log teknis (Super Admin)
+    if (window.__errRep) window.__errRep(err && err.message, "draw:" + cur, err && err.stack);
     const appEl = $("#app");
     if (appEl)
       appEl.innerHTML = `${langBarHtml()}<div class="sec"><h2>${T("Terjadi Kendala Tampilan", "Display Error")}</h2><p class="mu">${esc(err && err.message ? err.message : String(err))}</p><p style="margin-top:14px"><button class="btn" onclick="location.reload()">🔄 ${T("Muat Ulang", "Reload")}</button></p></div>`;
@@ -3281,7 +3283,9 @@ function rkpCalc(m, L, u) {
     LM = u ? S.filter((s) => inU(s, u)) : L,
     actM = LM.filter((s) => !s.cuti),
     // uang & tunggakan: termasuk murid cuti (tunggakan sebelum cuti) dan murid berhenti (sebelum berhenti)
-    LK = [...LM, ...(u ? KS.filter((s) => inU(s, u)) : L === S ? KS : [])];
+    // cakupan: satu unit (u) atau seluruh klub (L === S); kelompok lain (mis. daftar per unit lewat L2 tanpa u) tidak ikut murid berhenti / terhapus
+    whole = !u && L === S,
+    LK = [...LM, ...(u ? KS.filter((s) => inU(s, u)) : whole ? KS : [])];
   const ses = A.filter(
     (x) => x && x.ids && String(x.id || "").startsWith(m) && Object.keys(x.ids).some((k) => x.ids[k] && ids.has(k)),
   );
@@ -3296,7 +3300,7 @@ function rkpCalc(m, L, u) {
     unpaid = LK.filter((s) => !pids[s.id] && !noFee(s, m, u) && firstSeen(s).slice(0, 7) <= m);
   // murid yang sudah dihapus: pemasukannya tetap dihitung dari nominal yang disimpan saat ditandai lunas
   const known = new Set([...S, ...KS].map((s) => s.id)),
-    gone = !u && L !== S ? [] : Object.keys(pids).filter((k) => pids[k] && !known.has(k) && pd.amt && pd.amt[k] && typeof pd.amt[k] === "object"),
+    gone = !u && !whole ? [] : Object.keys(pids).filter((k) => pids[k] && !known.has(k) && pd.amt && pd.amt[k] && typeof pd.amt[k] === "object"),
     goneRp = gone.reduce((t, k) => t + Object.entries(pd.amt[k]).reduce((a, [x, v]) => a + (!u || unitEq(x, u) ? Number(v) || 0 : 0), 0), 0);
   const baru = L.filter((s) => firstSeen(s).slice(0, 7) === m);
   const naik = L.filter(
@@ -3604,8 +3608,10 @@ V.iur = () => {
     uAll = unitS(),
     ids = (P.find((x) => x.id == ym) || {}).ids || {},
     // murid cuti / berhenti tetap muncul bila bulan ini ada tagihannya (mis. tunggakan sebelum cuti) atau sudah lunas
-    act = [...uAll, ...unitKS()].filter((s) => !s.cuti || ids[s.id] || !noFee(s, ym, IU)),
-    cuti = uAll.filter((s) => s.cuti && !act.includes(s)),
+    shows = (s, u) => !s.cuti || ids[s.id] || !noFee(s, ym, u),
+    act = [...uAll, ...unitKS()].filter((s) => shows(s, IU)),
+    actSet = new Set(act),
+    cuti = uAll.filter((s) => s.cuti && !actSet.has(s)),
     paidAct = act.filter((s) => ids[s.id]),
     // bulan yang dibebaskan karena libur (pengumuman libur) tidak ditagih
     isBebas = (s) => !ids[s.id] && !!noFee(s, ym, IU),
@@ -3626,7 +3632,7 @@ V.iur = () => {
   const famGroup = (s) => {
     const fk = familyKey(s);
     if (fk.startsWith("id:")) return [s];
-    return [...S, ...KS].filter((x) => familyKey(x) === fk && (!x.cuti || ids[x.id] || !noFee(x, ym)));
+    return [...S, ...KS].filter((x) => familyKey(x) === fk && shows(x));
   };
   const libN = bebasAct.filter((s) => noFee(s, ym, IU) === "libur").length,
     cutiMN = bebasAct.length - libN;
@@ -6698,6 +6704,11 @@ function zoomSrcBody(L, vh) {
   if (!ys.length || !top.length) return 0;
   return (Math.max(...ys) - Math.min(...top)) * vh;
 }
+// Persegi sisi s (maks. sisi pendek frame) berpusat di (cx, cy), digeser supaya tetap di dalam frame
+function zoomSquare(cx, cy, s, vw, vh) {
+  s = Math.round(Math.min(vw, vh, s));
+  return { x: Math.round(Math.max(0, Math.min(vw - s, cx - s / 2))), y: Math.round(Math.max(0, Math.min(vh - s, cy - s / 2))), s };
+}
 // ROI persegi di sekeliling badan (piksel video asli), tetap di dalam frame
 function zoomRoi(L, vw, vh) {
   const pts = L.filter((p) => p && (p.visibility === undefined || p.visibility > 0.3));
@@ -6706,18 +6717,12 @@ function zoomRoi(L, vw, vh) {
     x1 = Math.max(...pts.map((p) => p.x)) * vw,
     y0 = Math.min(...pts.map((p) => p.y)) * vh,
     y1 = Math.max(...pts.map((p) => p.y)) * vh;
-  const base = Math.min(vw, vh),
-    s = Math.round(Math.min(base, Math.max(0.2 * base, Math.max(x1 - x0, y1 - y0) * ZOOM.roiMul))),
-    cx = (x0 + x1) / 2,
-    cy = (y0 + y1) / 2;
-  return { x: Math.round(Math.max(0, Math.min(vw - s, cx - s / 2))), y: Math.round(Math.max(0, Math.min(vh - s, cy - s / 2))), s };
+  const base = Math.min(vw, vh);
+  return zoomSquare((x0 + x1) / 2, (y0 + y1) / 2, Math.max(0.2 * base, Math.max(x1 - x0, y1 - y0) * ZOOM.roiMul), vw, vh);
 }
 // ROI diperlebar (mis. orang bergerak cepat ke luar ROI), tetap di dalam frame
 function zoomWiden(r, vw, vh, mul) {
-  const s = Math.round(Math.min(Math.min(vw, vh), r.s * mul)),
-    cx = r.x + r.s / 2,
-    cy = r.y + r.s / 2;
-  return { x: Math.round(Math.max(0, Math.min(vw - s, cx - s / 2))), y: Math.round(Math.max(0, Math.min(vh - s, cy - s / 2))), s };
+  return zoomSquare(r.x + r.s / 2, r.y + r.s / 2, r.s * mul, vw, vh);
 }
 // ==POSE-ZOOM-END==
 // Cari orang yang jauh dengan zoom (lihat ZOOM). zs = keadaan per video: {n: jumlah frame, roi, miss, fail, scans}.
@@ -6742,11 +6747,7 @@ function poseZoom(lm, v, zs, vw) {
     const Lc = o && o.landmarks && o.landmarks[0];
     if (!Lc || !plausible(Lc, ZOOM.px, ZOOM.px, { view: vw })) return null;
     const Lf = zoomMap(Lc, r, VW, VH);
-    if (zoomSrcBody(Lf, VH) < ZOOM.minSrc) {
-      zs.tiny = (zs.tiny || 0) + 1;
-      return null;
-    }
-    return { L: Lf, roi: zoomRoi(Lf, VW, VH) };
+    return zoomSrcBody(Lf, VH) < ZOOM.minSrc ? null : { L: Lf, roi: zoomRoi(Lf, VW, VH) };
   };
   if (zs.roi) {
     for (const r of [zs.roi, zoomWiden(zs.roi, VW, VH, 1.5)]) {
@@ -6773,6 +6774,23 @@ function poseZoom(lm, v, zs, vw) {
     }
   }
   return null;
+}
+// Satu frame: hasil model biasa r, atau (bila tidak lolos) hasil zoom. Mengembalikan {L, ok}; mencatat ke dg (diagnosis).
+function poseReadFrame(r, w, h, vw, lm, v, zs, dg) {
+  let L = r && r.landmarks && r.landmarks[0];
+  if (L && plausible(L, w, h, { view: vw })) {
+    poseDiagAdd(dg, [L], w, h, { view: vw });
+    return { L, ok: true };
+  }
+  const Z = poseZoom(lm, v, zs, vw);
+  if (!Z) {
+    poseDiagAdd(dg, L ? [L] : [], w, h, { view: vw });
+    return { L, ok: false };
+  }
+  dg.n++;
+  dg.ok++;
+  dg.zoom = (dg.zoom || 0) + 1;
+  return { L: Z, ok: true };
 }
 // ---- Penyetelan otomatis dari log teknis ----
 // Ambang bawaan + batas aman penyetelan [min, maks, langkah]. Batas sama dengan BOUNDS di functions/api/techlog.js.
@@ -6999,6 +7017,7 @@ const tlErr = (e) => (e ? (e.lowValid !== undefined || e._low ? "low" : String(e
       view: typeof cur !== "undefined" ? cur : "",
     });
   };
+  window.__errRep = rep;
   window.addEventListener("error", (e) =>
     rep(
       e.message,
@@ -7506,17 +7525,8 @@ async function poseAnalyze(file, mode, st, progress) {
         lm = await loadPose();
         r = lm.detect(cv);
       }
-      let L = r && r.landmarks && r.landmarks[0],
-        okF = !!(L && plausible(L, w, h, { view: vw }));
-      // frame biasa gagal (orang jauh / kecil): cari dengan zoom di resolusi asli
-      const Z = okF ? null : poseZoom(lm, v, zs, vw);
-      if (Z) {
-        L = Z;
-        okF = true;
-        dg.n++;
-        dg.ok++;
-        dg.zoom = (dg.zoom || 0) + 1;
-      } else poseDiagAdd(dg, L ? [L] : [], w, h, { view: vw });
+      // frame biasa gagal (orang jauh / kecil): poseReadFrame mencari dengan zoom di resolusi asli
+      const { L, ok: okF } = poseReadFrame(r, w, h, vw, lm, v, zs, dg);
       encs.push(poseEnc(L));
       pts.push(okF ? L.map((p) => ({ x: p.x * w, y: p.y * h, v: p.visibility })) : null);
       ts.push(tt);
@@ -8817,16 +8827,7 @@ async function pmExtract(file, progress) {
         lm = await loadPose();
         r = lm.detect(cv);
       }
-      let L = r && r.landmarks && r.landmarks[0],
-        okF = !!(L && plausible(L, w, h, { view: vw }));
-      const Z = okF ? null : poseZoom(lm, v, zs, vw);
-      if (Z) {
-        L = Z;
-        okF = true;
-        dg.n++;
-        dg.ok++;
-        dg.zoom = (dg.zoom || 0) + 1;
-      } else poseDiagAdd(dg, L ? [L] : [], w, h, { view: vw });
+      const { L, ok: okF } = poseReadFrame(r, w, h, vw, lm, v, zs, dg);
       encs.push(poseEnc(L));
       fr.push({
         t,
