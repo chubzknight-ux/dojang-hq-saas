@@ -7465,6 +7465,63 @@ async function loadPose(progress) {
   })();
   return _poseLoading;
 }
+// Foto "orang yang dianalisa": satu frame tengah dengan kotak + kerangka di orang yang dibaca AI,
+// supaya pelatih tahu siapa yang dianalisa saat ada lebih dari satu orang di video.
+async function poseWho(v, w, h, fr) {
+  try {
+    const ok = fr.filter((f) => f.p);
+    if (!ok.length) return null;
+    const f = ok[Math.floor(ok.length / 2)];
+    if (Math.abs(v.currentTime - f.t) > 0.02)
+      await new Promise((res) => {
+        const tm = setTimeout(res, 4000);
+        v.onseeked = () => {
+          clearTimeout(tm);
+          res();
+        };
+        v.currentTime = f.t;
+      });
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const c = cv.getContext("2d");
+    c.drawImage(v, 0, 0, w, h);
+    const q = f.p,
+      vis = q.filter((p) => p.v > 0.3);
+    if (vis.length < 6) return null;
+    const pad = Math.max(6, w / 80),
+      x0 = Math.min(...vis.map((p) => p.x)) - pad,
+      x1 = Math.max(...vis.map((p) => p.x)) + pad,
+      y0 = Math.min(...vis.map((p) => p.y)) - pad,
+      y1 = Math.max(...vis.map((p) => p.y)) + pad;
+    c.lineWidth = Math.max(3, w / 160);
+    c.strokeStyle = c.fillStyle = "#00e676";
+    c.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    c.beginPath();
+    LIVE_SKEL.forEach(([a, b]) => {
+      if (q[a] && q[b] && q[a].v > 0.3 && q[b].v > 0.3) {
+        c.moveTo(q[a].x, q[a].y);
+        c.lineTo(q[b].x, q[b].y);
+      }
+    });
+    c.stroke();
+    const fs = Math.max(13, Math.round(w / 38));
+    c.font = "700 " + fs + "px sans-serif";
+    const lb = T("Dianalisa", "Analyzed"),
+      lw = c.measureText(lb).width + 12;
+    c.fillRect(x0, Math.max(0, y0 - fs - 8), lw, fs + 8);
+    c.fillStyle = "#000";
+    c.fillText(lb, x0 + 6, Math.max(0, y0 - fs - 8) + fs);
+    return cv.toDataURL("image/jpeg", 0.8);
+  } catch (e) {
+    return null;
+  }
+}
+function whoHtml() {
+  const x = anaState.who;
+  if (!x || x.file !== anaState.file || !x.url) return "";
+  return `<div class="sec"><h2>👤 ${T("Orang yang dianalisa", "Person analyzed")}</h2><img src="${x.url}" alt="" style="max-width:100%;max-height:340px;border-radius:10px;display:block"><p class="mu" style="font-size:13px;margin:8px 0 0">${T("Kotak hijau = orang yang dibaca AI.", "Green box = the person the AI read.")} ${ROLE === "owner" ? T("Kalau salah orang (ada lebih dari satu di video), pilih “Banyak orang” supaya bisa memilih sendiri.", "If it is the wrong person (more than one in the video), choose “Several people” to pick yourself.") : T("Kalau salah orang, rekam ulang dengan satu orang di layar.", "If it is the wrong person, record again with only one person in view.")}</p></div>`;
+}
 async function poseAnalyze(file, mode, st, progress) {
   progress(T("Memuat model deteksi gerakan (sekali saja)...", "Loading motion model (one time)..."));
   let lm = await loadPose(progress);
@@ -7536,6 +7593,8 @@ async function poseAnalyze(file, mode, st, progress) {
       pts.map((p, i) => ({ t: ts[i], p })),
       true,
     );
+    anaState.who = null;
+    const whoUrl = await poseWho(v, w, h, cf);
     const lg = (ok, e, valid) =>
       techLog("ana", {
         mode,
@@ -7560,6 +7619,7 @@ async function poseAnalyze(file, mode, st, progress) {
         ts,
       );
       lg(true, null, res.data && res.data.conf / 100);
+      anaState.who = { url: whoUrl, file };
       return res;
     } catch (e) {
       lg(false, e, e.lowValid);
@@ -8834,8 +8894,10 @@ async function pmExtract(file, progress) {
       });
       if (i % 5 === 0) progress(T("Mengukur gerakan ", "Measuring motion ") + Math.round((i / n) * 100) + "%");
     }
+    const frc = poseConfirmSeq(fr, true);
+    anaState.who = { url: await poseWho(v, w, h, frc), file };
     return {
-      fr: poseConfirmSeq(fr, true),
+      fr: frc,
       dur,
       dg,
       tlog: {
@@ -10143,7 +10205,10 @@ V.ana = () => {
     : `<div class="sec"><div class="ux-step"><i>${isP ? 5 : 4}</i>${T("Mulai analisa", "Start")}</div>${chips}${chk}<button class="btn ux-go" data-pm="go" ${busy || miss.length ? "disabled" : ""}>${busy ? "⏳ " + esc(msg) : "🎥 " + T("Analisa Sekarang", "Analyze Now")}</button>${miss.length && !busy ? `<p class="mu" style="margin:8px 0 0;font-size:13px;text-align:center">${T("Belum bisa mulai: ", "Can't start yet: ")}${esc(miss.join(", "))}</p>` : ""}${busy && anaState.busy ? `<p style="margin:10px 0 0;text-align:center"><button class="btn ghost dn" data-a="anaCancel">${T("Batal", "Cancel")}</button></p>` : ""}${err ? `<p style="margin:10px 0 0"><span class="pill warn">${esc(err)}</span></p>` : ""}</div>`;
   const liveErr =
     live && pmState.err ? `<div class="sec"><span class="pill warn">${esc(pmState.err)}</span></div>` : "";
-  const res = vidCardHtml() + (isP ? pmResultsHtml() : free ? fkHtml() : origRes + anaMultiHtml());
+  const res =
+    vidCardHtml() +
+    (!multi && (isP ? pmState.rep : free ? pmState.fk : anaState.res) ? whoHtml() : "") +
+    (isP ? pmResultsHtml() : free ? fkHtml() : origRes + anaMultiHtml());
   const ghost =
     res && anaState.lastLogId && anaState.ghostSent !== anaState.lastLogId
       ? `<p class="mu" style="margin:-4px 0 16px;font-size:13px;text-align:center">👻 ${T("Hasil aneh, atau ada kerangka di benda (botol, kursi, bayangan)?", "Odd result, or a skeleton on an object (bottle, chair, shadow)?")} <button class="btn ghost" data-tl="ghost" style="padding:4px 12px;font-size:13px">${T("Laporkan", "Report")}</button></p>`
