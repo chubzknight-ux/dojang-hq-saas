@@ -34,7 +34,6 @@ function setClubCtx(c, logo) {
   applyLogoAll();
 }
 const BT3 = String.fromCharCode(96).repeat(3);
-const APP_VERSION = "SaaS 2026-11-19 · fitur dojang-hq v20 + multi-klub";
 const AI_COACH = "Analisa Video AI";
 const DEFAULT_LOGO =
   "data:image/svg+xml;utf8," +
@@ -50,26 +49,6 @@ function getRealLogoUri() {
 }
 function getLogoUri() {
   return getRealLogoUri() || DEFAULT_LOGO;
-}
-function adoptLogo(u) {
-  if (u === undefined || u === null) return false;
-  const cur = getRealLogoUri();
-  if (u === "") {
-    if (!cur) return false;
-    try {
-      localStorage.removeItem(LOGO_KEY());
-    } catch (e) {}
-    window.__LOGO_DATA__ = "";
-    applyLogoAll();
-    return true;
-  }
-  if (!okImg(u) || u === cur) return false;
-  try {
-    localStorage.setItem(LOGO_KEY(), u);
-  } catch (e) {}
-  window.__LOGO_DATA__ = u;
-  applyLogoAll();
-  return true;
 }
 function applyLogoAll() {
   const u = getLogoUri();
@@ -878,7 +857,6 @@ function legacyToAn(n) {
   if (n.length >= 590 && !/[.!?]\s*$/.test(n) && best.tipsTxt && best.tipsTxt.length) best.tipsTxt.pop();
   return best;
 }
-const noteHtml = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 const _KW =
   "wajib|penting|harus|segera|prioritas|must|important|priority|footwork|basic kicking drill|reaction drill|kicking drill|poomsae|kyorugi|taegeuk(?:\\s*\\d+)?(?:\\s*jang)?|dollyo chagi|dwi chagi|ap chagi|yeop chagi|naeryeo chagi|momtong|olgul|makki|ap kubi|dwit kubi|speed kicking";
 const _BOLD = new RegExp(

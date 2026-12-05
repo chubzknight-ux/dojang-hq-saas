@@ -11,14 +11,12 @@
 //   POST {action:"confirm", invoice}     konfirmasi pembayaran manual -> masa aktif otomatis diperpanjang
 //   POST {action:"reject", invoice}      tolak / batalkan tagihan
 //   POST {action:"record", club, plan, months, amount, note}   catat pembayaran yang diterima di luar sistem (tunai, dll.)
-import { authenticate, cleanSlug, safeImg } from "./_auth.js";
+import { J, authenticate, cleanSlug, safeImg } from "./_auth.js";
 import { hitLimit } from "./staff.js";
 import {
   DURATIONS, clip, wibToday, loadSettings, priceFor, loadClubRow, loadInvoice, saveInvoice, markPaid, planOfClub, usageOf, normPlan,
   publicInvoice, randId
 } from "./_billing.js";
-
-const J = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
 const clubView = c => ({
   id: c.id, name: c.name || c.id, plan: c.plan || "", expiresAt: c.expiresAt || "", status: c.status || "active",

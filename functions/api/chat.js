@@ -15,7 +15,7 @@
 // dan CHAT_ANON_DAILY pertanyaan tanpa login / hari untuk seluruh aplikasi (bawaan 300).
 
 import { J, authenticate } from "./_auth.js";
-import { userFromToken, hitLimit, wibToday } from "./staff.js";
+import { userFromToken, hitLimit, wibToday, addDaysYmd as addDays } from "./staff.js";
 import { tokenIds } from "./portal.js";
 import * as allApi from "./all.js";
 import * as staffApi from "./staff.js";
@@ -27,7 +27,6 @@ import { helpText, searchHelp } from "./_help.js";
 const BELTS = ["Putih", "Kuning", "Kuning strip", "Hijau", "Hijau strip", "Biru", "Biru strip", "Merah", "Merah strip 1", "Merah strip 2", "Hitam"];
 const MAX_TURNS = 12, MAX_MSG = 1500, MAX_STUDENTS = 600;
 const s = (v, n = 80) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, n);
-const addDays = (ymd, n) => new Date(Date.parse(ymd + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 const ymOf = d => String(d || "").slice(0, 7);
 const prevMonths = (ym, n) => { const out = []; let [y, m] = ym.split("-").map(Number); for (let i = 0; i < n; i++) { out.unshift(y + "-" + String(m).padStart(2, "0")); m--; if (!m) { m = 12; y--; } } return out; };
 const belt = bi => BELTS[Math.max(0, Math.min(10, Number(bi) || 0))];

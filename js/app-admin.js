@@ -996,7 +996,6 @@ function ensureUnit(name, fee) {
 }
 const unitS = () => (curUnit === "all" ? S : S.filter((s) => inU(s, curUnit)));
 const homeS = () => (curUnit === "all" ? S : S.filter((s) => (s.unit || "Utama") === curUnit));
-const homeActS = () => homeS().filter((s) => !s.cuti);
 const activeS = () => unitS().filter((s) => !s.cuti);
 const unitKS = () => (curUnit === "all" ? KS : KS.filter((s) => inU(s, curUnit)));
 const unitJ = () => (curUnit === "all" ? J : J.filter((c) => (c.unit || "Utama") === curUnit));

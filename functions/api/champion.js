@@ -1,4 +1,5 @@
 import { J } from "./_auth.js";
+import { clip } from "./_billing.js";
 import { ownerOf, userFromToken, scopeOf, loadClub, clubInfo, hitLimit, wibToday } from "./staff.js";
 import { tokenIds } from "./portal.js";
 
@@ -38,7 +39,6 @@ export function itemsFor(pr, sid, date) {
   return out;
 }
 const FOTO_DAYS = 60;
-const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
 const okDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
 const dateOf = ts => new Date(ts + 7 * 3600e3).toISOString().slice(0, 10);
 const NOSTORE = { "Cache-Control": "no-store" };

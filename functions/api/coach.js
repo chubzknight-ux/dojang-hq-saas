@@ -1,10 +1,10 @@
 import { J as _J, cleanSlug, clubRows, putDoc, getDoc } from "./_auth.js";
+import { clip } from "./_billing.js";
 import { userFromToken, ownerOf, cleanEvalDoc, jsonEtag, unitScope, scopeOf, audit, loadClub, clubInfo, hitLimit, ageOf } from "./staff.js";
 import { tokenData } from "./portal.js";
 
 const J = _J;
 const validId = id => /^[A-Za-z0-9_-]{1,120}$/.test(id);
-const clip = (s, n) => String(s == null ? "" : s).slice(0, n);
 const isCoachEval = (id, d) => (d && d.type === "coach_eval") || String(id).startsWith("coach_eval__");
 const DEF_UNIT = "Utama";
 // Ulasan untuk publik: hanya nilai & komentar. Tanpa ID dokumen (ID lama memuat ID murid = kunci portal orang tua),

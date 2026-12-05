@@ -3,12 +3,7 @@
 // Super Admin juga bisa, lewat header X-Target-Club.
 // Semua data pelatih tersimpan di tabel "docs", koleksi "staff", dengan id "<klub>__<username>".
 
-import { authenticate, cleanSlug, getDoc, putDoc, clubRows, ensureSchema, rlBump, rlClear, safeImg } from "./_auth.js";
-
-const J = (d, s = 200) => new Response(JSON.stringify(d), {
-  status: s,
-  headers: { "content-type": "application/json", "cache-control": "no-store" }
-});
+import { J, authenticate, cleanSlug, getDoc, putDoc, clubRows, ensureSchema, rlBump, rlClear, safeImg } from "./_auth.js";
 
 const enc = new TextEncoder();
 const ITER = 100000;               // batas maksimum PBKDF2 di Cloudflare Workers
