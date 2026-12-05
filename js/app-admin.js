@@ -6648,6 +6648,132 @@ function kinPt(p, i, back) {
 function poseN(dur) {
   return Math.max(Math.min(240, Math.max(20, Math.round(dur * 8))), Math.ceil((dur * 0.98) / (PG.confGap * 0.9)) + 1);
 }
+// ==POSE-ZOOM-START== (diuji oleh tests/pose-zoom.test.js: blok ini tidak boleh memakai variabel dari luar)
+// Orang yang jauh: frame penuh dikecilkan ke 640 px, jadi badan hanya puluhan piksel dan model tidak menemukannya.
+// Cadangannya: bila frame biasa gagal, cari orang di potongan persegi beresolusi ASLI video (zoom), lalu kunci area
+// itu (ROI) untuk frame berikutnya. Landmark dari potongan dipetakan balik ke koordinat frame penuh (0..1).
+const ZOOM = {
+  px: 512, // sisi kanvas potongan yang dikirim ke model
+  minSrc: 96, // tinggi badan minimal di video ASLI (piksel); di bawah ini hasil zoom hanya buram
+  maxScans: 10, // batas pencarian ulang per video (video tanpa orang tidak boleh makan waktu tanpa batas)
+  roiMul: 1.7, // sisi ROI = 1.7 x sisi terbesar kotak badan
+};
+// Potongan persegi (piksel video asli) untuk mencari orang, yang paling dekat tengah layar lebih dulu.
+function zoomTiles(vw, vh) {
+  const base = Math.min(vw, vh),
+    out = [],
+    seen = new Set();
+  [
+    [0.55, 0.5],
+    [0.3, 0.75],
+  ].forEach(([f, st]) => {
+    const s = Math.round(Math.min(f * vh, base)),
+      step = Math.max(1, Math.round(s * st));
+    const xs = [],
+      ys = [];
+    for (let x = 0; x + s < vw; x += step) xs.push(x);
+    xs.push(vw - s);
+    for (let y = 0; y + s < vh; y += step) ys.push(y);
+    ys.push(vh - s);
+    xs.forEach((x) =>
+      ys.forEach((y) => {
+        const k = x + "," + y + "," + s;
+        if (!seen.has(k)) (seen.add(k), out.push({ x, y, s }));
+      }),
+    );
+  });
+  const cx = vw / 2,
+    cy = vh / 2;
+  return out.sort((a, b) => Math.hypot(a.x + a.s / 2 - cx, a.y + a.s / 2 - cy) - Math.hypot(b.x + b.s / 2 - cx, b.y + b.s / 2 - cy));
+}
+// Landmark potongan r (0..1 di dalam potongan) -> koordinat frame penuh (0..1)
+function zoomMap(Lc, r, vw, vh) {
+  return Lc.map((p) => ({ ...p, x: (r.x + p.x * r.s) / vw, y: (r.y + p.y * r.s) / vh }));
+}
+// Tinggi badan (kepala/bahu sampai kaki) di video asli, piksel
+function zoomSrcBody(L, vh) {
+  const ok = (i) => L[i] && (L[i].visibility === undefined || L[i].visibility > 0.3),
+    ys = [27, 28, 29, 30, 31, 32].filter(ok).map((i) => L[i].y),
+    top = [0, 11, 12].filter(ok).map((i) => L[i].y);
+  if (!ys.length || !top.length) return 0;
+  return (Math.max(...ys) - Math.min(...top)) * vh;
+}
+// ROI persegi di sekeliling badan (piksel video asli), tetap di dalam frame
+function zoomRoi(L, vw, vh) {
+  const pts = L.filter((p) => p && (p.visibility === undefined || p.visibility > 0.3));
+  if (!pts.length) return null;
+  const x0 = Math.min(...pts.map((p) => p.x)) * vw,
+    x1 = Math.max(...pts.map((p) => p.x)) * vw,
+    y0 = Math.min(...pts.map((p) => p.y)) * vh,
+    y1 = Math.max(...pts.map((p) => p.y)) * vh;
+  const base = Math.min(vw, vh),
+    s = Math.round(Math.min(base, Math.max(0.2 * base, Math.max(x1 - x0, y1 - y0) * ZOOM.roiMul))),
+    cx = (x0 + x1) / 2,
+    cy = (y0 + y1) / 2;
+  return { x: Math.round(Math.max(0, Math.min(vw - s, cx - s / 2))), y: Math.round(Math.max(0, Math.min(vh - s, cy - s / 2))), s };
+}
+// ROI diperlebar (mis. orang bergerak cepat ke luar ROI), tetap di dalam frame
+function zoomWiden(r, vw, vh, mul) {
+  const s = Math.round(Math.min(Math.min(vw, vh), r.s * mul)),
+    cx = r.x + r.s / 2,
+    cy = r.y + r.s / 2;
+  return { x: Math.round(Math.max(0, Math.min(vw - s, cx - s / 2))), y: Math.round(Math.max(0, Math.min(vh - s, cy - s / 2))), s };
+}
+// ==POSE-ZOOM-END==
+// Cari orang yang jauh dengan zoom (lihat ZOOM). zs = keadaan per video: {n: jumlah frame, roi, miss, fail, scans}.
+// Mengembalikan landmark dalam koordinat frame penuh (0..1) yang sudah lolos plausible() DI POTONGAN, atau null.
+function poseZoom(lm, v, zs, vw) {
+  const VW = v.videoWidth,
+    VH = v.videoHeight;
+  if (!(VW > 0 && VH > 0)) return null;
+  if (!zs.cv) {
+    zs.cv = document.createElement("canvas");
+    zs.cv.width = zs.cv.height = ZOOM.px;
+  }
+  const cx = zs.cv.getContext("2d");
+  const tryRect = (r) => {
+    let o;
+    try {
+      cx.drawImage(v, r.x, r.y, r.s, r.s, 0, 0, ZOOM.px, ZOOM.px);
+      o = lm.detect(zs.cv);
+    } catch (e) {
+      return null;
+    }
+    const Lc = o && o.landmarks && o.landmarks[0];
+    if (!Lc || !plausible(Lc, ZOOM.px, ZOOM.px, { view: vw })) return null;
+    const Lf = zoomMap(Lc, r, VW, VH);
+    if (zoomSrcBody(Lf, VH) < ZOOM.minSrc) {
+      zs.tiny = (zs.tiny || 0) + 1;
+      return null;
+    }
+    return { L: Lf, roi: zoomRoi(Lf, VW, VH) };
+  };
+  if (zs.roi) {
+    for (const r of [zs.roi, zoomWiden(zs.roi, VW, VH, 1.5)]) {
+      const h = tryRect(r);
+      if (h) {
+        zs.roi = h.roi || zs.roi;
+        zs.miss = 0;
+        return h.L;
+      }
+    }
+    if (++zs.miss < 3) return null;
+    zs.roi = null; // hilang 3 frame berturut-turut: cari ulang dari awal
+  }
+  // belum terkunci: pencarian penuh hanya tiap beberapa frame gagal dan dibatasi jumlahnya
+  zs.fail = (zs.fail || 0) + 1;
+  if ((zs.fail - 1) % Math.max(3, Math.round((zs.n || 30) / ZOOM.maxScans)) !== 0 || (zs.scans || 0) >= ZOOM.maxScans) return null;
+  zs.scans = (zs.scans || 0) + 1;
+  for (const r of zoomTiles(VW, VH)) {
+    const h = tryRect(r);
+    if (h) {
+      zs.roi = h.roi;
+      zs.miss = 0;
+      return h.L;
+    }
+  }
+  return null;
+}
 // ---- Penyetelan otomatis dari log teknis ----
 // Ambang bawaan + batas aman penyetelan [min, maks, langkah]. Batas sama dengan BOUNDS di functions/api/techlog.js.
 // Di luar batas ini penyaring bisa meloloskan kerangka di benda, jadi penyetel otomatis tidak boleh melewatinya.
@@ -7357,6 +7483,7 @@ async function poseAnalyze(file, mode, st, progress) {
       ts = [],
       vw = window.__anaView || "auto",
       dg = poseDiag(),
+      zs = { n },
       encs = [];
     for (let i = 0; i < n; i++) {
       const tt = dur * (0.02 + (0.96 * i) / (n - 1));
@@ -7379,12 +7506,19 @@ async function poseAnalyze(file, mode, st, progress) {
         lm = await loadPose();
         r = lm.detect(cv);
       }
-      const L = r && r.landmarks && r.landmarks[0];
-      poseDiagAdd(dg, L ? [L] : [], w, h, { view: vw });
+      let L = r && r.landmarks && r.landmarks[0],
+        okF = !!(L && plausible(L, w, h, { view: vw }));
+      // frame biasa gagal (orang jauh / kecil): cari dengan zoom di resolusi asli
+      const Z = okF ? null : poseZoom(lm, v, zs, vw);
+      if (Z) {
+        L = Z;
+        okF = true;
+        dg.n++;
+        dg.ok++;
+        dg.zoom = (dg.zoom || 0) + 1;
+      } else poseDiagAdd(dg, L ? [L] : [], w, h, { view: vw });
       encs.push(poseEnc(L));
-      pts.push(
-        L && plausible(L, w, h, { view: vw }) ? L.map((p) => ({ x: p.x * w, y: p.y * h, v: p.visibility })) : null,
-      );
+      pts.push(okF ? L.map((p) => ({ x: p.x * w, y: p.y * h, v: p.visibility })) : null);
       ts.push(tt);
       if (i % 5 === 0) progress(T("Menganalisa gerakan ", "Analyzing motion ") + Math.round((i / n) * 100) + "%");
     }
@@ -7466,10 +7600,10 @@ function poseDiagMsg(dg, valid, trk) {
           small: T(
             "Di " +
               pc(sh) +
-              " frame badan terlalu kecil di layar: dekatkan kamera atau zoom sampai tinggi badan minimal ±1/4 layar.",
+              " frame badan terlalu kecil di layar: dekatkan kamera atau zoom sampai tinggi badan minimal ±1/4 layar. Aplikasi sudah mencoba zoom otomatis, tapi di video asli badan kurang dari ±100 piksel (terlalu jauh atau resolusi rendah): rekam ulang lebih dekat atau pakai resolusi 1080p.",
             "In " +
               pc(sh) +
-              " of frames the body was too small: move closer or zoom until the body is at least about 1/4 of the screen height.",
+              " of frames the body was too small: move closer or zoom until the body is at least about 1/4 of the screen height. Auto-zoom was tried, but the body was under ~100 pixels in the original video (too far or low resolution): re-record closer or at 1080p.",
           ),
           legs: T(
             "Di " + pc(sh) + " frame kaki tidak terlihat utuh: pastikan kepala sampai kaki masuk layar.",
@@ -8660,6 +8794,7 @@ async function pmExtract(file, progress) {
       fr = [],
       vw = window.__anaView || "auto",
       dg = poseDiag(),
+      zs = { n },
       encs = [];
     for (let i = 0; i < n; i++) {
       const t = dur * (0.01 + (0.98 * i) / (n - 1));
@@ -8682,12 +8817,20 @@ async function pmExtract(file, progress) {
         lm = await loadPose();
         r = lm.detect(cv);
       }
-      const L = r && r.landmarks && r.landmarks[0];
-      poseDiagAdd(dg, L ? [L] : [], w, h, { view: vw });
+      let L = r && r.landmarks && r.landmarks[0],
+        okF = !!(L && plausible(L, w, h, { view: vw }));
+      const Z = okF ? null : poseZoom(lm, v, zs, vw);
+      if (Z) {
+        L = Z;
+        okF = true;
+        dg.n++;
+        dg.ok++;
+        dg.zoom = (dg.zoom || 0) + 1;
+      } else poseDiagAdd(dg, L ? [L] : [], w, h, { view: vw });
       encs.push(poseEnc(L));
       fr.push({
         t,
-        p: L && plausible(L, w, h, { view: vw }) ? L.map((q) => ({ x: q.x * w, y: q.y * h, v: q.visibility })) : null,
+        p: okF ? L.map((q) => ({ x: q.x * w, y: q.y * h, v: q.visibility })) : null,
       });
       if (i % 5 === 0) progress(T("Mengukur gerakan ", "Measuring motion ") + Math.round((i / n) * 100) + "%");
     }
