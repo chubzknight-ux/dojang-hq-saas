@@ -1,0 +1,137 @@
+// Tes asap UI: menjalankan aplikasi ASLI (server contoh + SQLite di memori) di Chromium, mengisi data klub campuran
+// (murid 2 unit, cuti, berhenti, murid baru, tarif naik, libur, dll.), lalu membuka SEMUA layar admin (semua unit & tiap unit),
+// form, portal orang tua, dan halaman publik. Gagal bila ada: error JavaScript, dialog tak terduga, API 5xx, atau teks rusak
+// ("NaN", "undefined", "[object Object]", "Rp-"). Jalankan: node --experimental-sqlite tests-ui/smoke.mjs  (butuh: npm i playwright)
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PORT = process.env.PORT || "8791";
+const BASE = "http://localhost:" + PORT;
+let chromium;
+try { ({ chromium } = createRequire(import.meta.url)("playwright")); } catch { ({ chromium } = createRequire(process.env.NODE_PATH ? process.env.NODE_PATH + "/" : "/usr/lib/node_modules/")("playwright")); }
+
+const srv = spawn(process.execPath, ["--experimental-sqlite", path.join(ROOT, "tools-panduan/server.mjs"), ROOT, "saas", PORT], { stdio: ["ignore", "pipe", "pipe"] });
+let srvLog = "";
+srv.stdout.on("data", (d) => (srvLog += d));
+srv.stderr.on("data", (d) => (srvLog += d));
+const stop = () => { try { srv.kill(); } catch {} };
+process.on("exit", stop);
+for (let i = 0; i < 60 && !/siap di/.test(srvLog); i++) await new Promise((r) => setTimeout(r, 250));
+if (!/siap di/.test(srvLog)) { console.error("server contoh tidak jalan:\n" + srvLog); process.exit(2); }
+
+const problems = [];
+const bad = (where, what) => problems.push(where + ": " + what);
+// galat jaringan ke luar (font, CDN, model) tidak dihitung: CI tidak selalu punya internet
+const IGNORE = /fonts\.(googleapis|gstatic)|jsdelivr|storage\.googleapis|Failed to load resource|net::ERR|favicon|ERR_(INTERNET|NAME|CONNECTION|PROXY|TUNNEL)/i;
+const BROKEN = /\bNaN\b|\bundefined\b|\[object Object\]|Rp\s?-\d|Rp\s?NaN|Invalid Date/;
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+let where = "awal";
+const watch = (p) => {
+  p.on("pageerror", (e) => bad(where, "JS error: " + e.message));
+  p.on("console", (m) => { if (m.type() === "error" && !IGNORE.test(m.text() + (m.location().url || ""))) bad(where, "console.error: " + m.text().slice(0, 200)); });
+  p.on("dialog", (d) => { bad(where, "dialog: " + d.message().slice(0, 100)); d.dismiss().catch(() => {}); });
+  p.on("response", (r) => { if (r.url().startsWith(BASE + "/api/") && r.status() >= 500) bad(where, "API " + r.status() + " " + r.url().replace(BASE, "")); });
+};
+const page = await ctx.newPage();
+watch(page);
+await page.goto(BASE + "/?smoke=1");
+await page.waitForSelector("#usrInp", { state: "visible" });
+await page.fill("#usrInp", "garuda");
+await page.fill("#pinInp", "demo1234");
+await page.click("#pinBtn");
+await page.waitForFunction(() => localStorage.getItem("dojang_atok") && typeof db !== "undefined" && db, null, { timeout: 20000 });
+await page.waitForTimeout(800);
+
+// ---- data klub campuran ----
+await page.evaluate(async () => {
+  const t = ymd(), pm = (m, k) => { const [y, mo] = m.split("-").map(Number), d = new Date(y, mo - 1 - k, 1); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
+  const m0 = t.slice(0, 7), m1 = pm(m0, 1), m2 = pm(m0, 2), m3 = pm(m0, 3);
+  const set = (c, id, o) => db.collection(c).doc(id).set(o);
+  await set("units", "terazza", { name: "Terazza", fee: 300000, feeHist: [{ dari: "0000-00", fee: 250000 }, { dari: m0, fee: 300000 }] });
+  await set("units", "chevalier", { name: "Chevalier PIK 2", fee: 250000 });
+  await set("units", "sekolah", { name: "SD Harapan", fee: 150000, tipe: "sekolah" });
+  const S = (id, o) => set("students", id, { n: id.toUpperCase(), bi: 0, v: 2, unit: "Terazza", daftar: m3 + "-01", wa: "0812000" + id.length, ortu: "Ortu " + id, a: 9, ...o });
+  await S("dua", { n: "Edbert Dua Unit", unit2: ["Chevalier PIK 2"], feeU: { "chevalier-pik-2": 0 }, wa: "08120001", ortu: "Ibu Edbert" });
+  await S("adik", { n: "Adik Edbert", unit: "Chevalier PIK 2", wa: "08120001", ortu: "Ibu Edbert" });
+  await S("baru", { n: "Murid Baru", masuk: t, daftar: t });
+  await S("cuti", { n: "Murid Cuti", cuti: true, cutiTgl: m1 + "-10", cutiKet: "Sakit" });
+  await S("kel", { n: "Murid Berhenti", cuti: true, keluar: true, keluarTgl: m1 + "-15", cutiTgl: m1 + "-15", keluarKet: "Pindah" });
+  await S("khusus", { n: "Tarif Khusus", fee: 100000 });
+  await S("nol", { n: "Tarif Nol", fee: 0 });
+  await S("sek", { n: "Anak Sekolah", unit: "SD Harapan", kls: "5A" });
+  await S("tanpa", { n: "Tanpa Data Lengkap", unit: undefined, daftar: undefined, wa: undefined, ortu: undefined });
+  await set("classes", "c1", { unit: "Terazza", h: "Senin", j: "16:00", l: "GOR" });
+  await set("classes", "c2", { unit: "Chevalier PIK 2", h: "Rabu", j: "17:00" });
+  await set("pengumuman", "lib", { judul: "Libur Nataru", isi: "Libur", unit: "Terazza", mulai: m2 + "-01", sampai: pm(m0, -2) + "-28", libur: true, liburDari: m0 + "-20", liburSampai: pm(m0, -1) + "-05", bebasIuran: [m0, pm(m0, -1)] });
+  await set("pengumuman", "info", { judul: "Info", isi: "Ujian sabuk bulan depan", unit: "", mulai: m1 + "-01", sampai: pm(m0, -2) + "-28" });
+  await set("coaches", "co1", { name: "Sabeum Andi", dan: "DAN 2" });
+  await set("leads", "l1", { n: "Calon Murid", unit: "Terazza", a: 8, wa: "0813" });
+  for (const m of [m3, m2, m1]) await set("payments", m, { month: m, ids: { dua: true, adik: true, khusus: true }, amt: { dua: { Terazza: 300000 } } });
+  for (const d of [m1 + "-03", m1 + "-10", m0 + "-02"]) await set("attendance", d, { date: d, ids: { dua: true, adik: true, khusus: true, cuti: d < m1 + "-10" } });
+  await set("evaluations", "e1", { date: m1 + "-10", ev: { dua: { poomsae: 4, kyorugi: 3 } }, coach: "Sabeum Andi" });
+  await new Promise((r) => setTimeout(r, 1500));
+});
+
+const views = await page.evaluate(() => Object.keys(V));
+const units = await page.evaluate(() => ["all", ...getUnits()]);
+const textBad = async (tag) => {
+  const t = (await page.innerText("#app").catch(() => "")) || "";
+  const m = t.match(BROKEN);
+  if (m) bad(tag, `teks rusak "${m[0]}" ... ${t.slice(Math.max(0, m.index - 50), m.index + 50).replace(/\s+/g, " ")}`);
+};
+const go = async (v, u, extra = "") => {
+  where = `layar ${v} / unit ${u}${extra ? " / " + extra : ""}`;
+  const err = await page.evaluate(([v, u, extra]) => { try { curUnit = u; cur = v; if (extra) (0, eval)(extra); draw(); return ""; } catch (e) { return String(e && e.stack || e).slice(0, 300); } }, [v, u, extra]);
+  if (err) bad(where, "draw gagal: " + err);
+  await page.waitForTimeout(150);
+  await textBad(where);
+};
+for (const v of views) {
+  if (["sa", "pay", "upd", "lgn"].includes(v)) continue; // khusus Super Admin / pembayaran: tidak ada di akun klub
+  for (const u of units) await go(v, u);
+}
+// keadaan khusus: form, mode pilih, bulan lain, tampilan berhenti
+const ymShift = (k) => `ym = (function(){var d=new Date(); d.setMonth(d.getMonth()+(${k})); return d.toISOString().slice(0,7)})()`;
+for (const k of [-3, -2, -1, 0, 1]) for (const v of ["iur", "rkp", "dash"]) await go(v, "all", ymShift(k));
+await go("mur", "all", "ed = {}");
+await go("mur", "all", "ed = S.find(s => s.id==='dua')");
+await go("mur", "all", "ed = S.find(s => s.id==='tanpa')");
+await go("mur", "all", "ed = null; cfKel='dua'");
+await go("mur", "all", "ed = null; cfKel=null; showKel=true");
+await go("mur", "Terazza", "pickMode='cuti'");
+await go("mur", "all", "pickMode=''; ed=null");
+await go("lap", "all", "ed=null");
+await go("umum", "all", "ed=null");
+for (const iurF of ["all", "paid", "unpaid"]) await go("iur", "all", `iurF='${iurF}'`);
+await go("iur", "Chevalier PIK 2", "iurF='all'");
+await go("rkp", "Terazza", ymShift(0));
+
+// ---- portal orang tua & halaman publik ----
+const token = await page.evaluate(() => localStorage.getItem("dojang_atok"));
+for (const url of ["/?portal=dua", "/?portal=adik", "/?portal=baru", "/?portal=cuti", "/?portal=kel", "/?portal=nol", "/?portal=tanpa", "/champion?id=dua", "/jurus?coba=1", "/beranda", "/?club=garuda", "/?pelatih=1"]) {
+  where = "halaman " + url;
+  const p = await ctx.newPage();
+  watch(p);
+  await p.addInitScript((t) => localStorage.setItem("dojang_atok", t), token);
+  await p.goto(BASE + url).catch((e) => bad(where, "gagal dibuka: " + e.message));
+  await p.waitForTimeout(1800);
+  const t = (await p.innerText("body").catch(() => "")) || "";
+  const m = t.match(BROKEN);
+  if (m) bad(where, `teks rusak "${m[0]}" ... ${t.slice(Math.max(0, m.index - 50), m.index + 50).replace(/\s+/g, " ")}`);
+  if (url.startsWith("/?portal=") && t.trim().length < 80) bad(where, "portal kosong");
+  await p.close();
+}
+
+await browser.close();
+stop();
+const uniq = [...new Set(problems)];
+if (uniq.length) {
+  console.error(`\n✗ ${uniq.length} masalah:\n` + uniq.slice(0, 40).map((x) => " - " + x).join("\n"));
+  process.exit(1);
+}
+console.log(`✓ tes asap UI lolos: ${views.length} layar x ${units.length} unit, form, bulan lain, portal & halaman publik tanpa error`);

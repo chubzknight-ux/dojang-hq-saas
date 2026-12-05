@@ -1,0 +1,30 @@
+# Tes otomatis tiap push dan pull request: unit/API/skenario (node --test) dan tes asap UI (Chromium).
+# Gagal = jangan digabung ke main.
+name: Tes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit:
+    name: Unit, API, dan skenario iuran
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test
+
+  ui:
+    name: Tes asap UI (semua layar)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps chromium
+      - run: node --experimental-sqlite tests-ui/smoke.mjs
