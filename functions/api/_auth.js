@@ -174,7 +174,8 @@ export async function passwordAuth(env, req, user, pin, targetClub) {
     }
     if (!good) continue;
     const blocked = clubBlocked(c);
-    if (blocked) return { ok: false, status: 402, error: blocked, payClub: r.id };
+    // PIN benar tapi klub tidak aktif: tetap ditolak, tapi diberi token supaya halaman bayar bisa menampilkan detail tagihan klub ini
+    if (blocked) { await okRl(); return { ok: false, status: 402, error: blocked, payClub: r.id, tokenInfo: { role: "club", user: cUser, clubId: r.id, pv: await clubPv(c) } }; }
     await okRl();
     return { ok: true, role: "club", clubId: r.id, club: { id: r.id, ...stripSecrets(c) }, tokenInfo: { role: "club", user: cUser, clubId: r.id, pv: await clubPv(c) } };
   }

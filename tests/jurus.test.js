@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { HAS_SQLITE, world } = require("./_harness.js");
 
-const html = fs.readFileSync(path.join(__dirname, "..", "jurus.html"), "utf8");
+const html = fs.readFileSync(path.join(__dirname, "..", "js", "jurus-app.js"), "utf8");
 
 test("bank soal: tiap geup menghasilkan 15 soal tanpa istilah dobel, jawaban selalu ada di pilihan", () => {
   const ctx = {};
@@ -42,7 +42,7 @@ test("bahasa Inggris: arti lengkap dan soal tidak memakai teks Indonesia", () =>
 });
 
 test("skrip halaman tidak ada salah sintaks", () => {
-  new vm.Script(html.split("<script>")[1].split("</script>")[0]);
+  new vm.Script(html);
 });
 
 test("API: simpan skor, peringkat, log, dan isolasi antar klub", { skip: !HAS_SQLITE }, async () => {

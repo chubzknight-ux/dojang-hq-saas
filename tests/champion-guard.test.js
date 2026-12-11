@@ -7,9 +7,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const html = fs.readFileSync(path.join(__dirname, "..", "champion.html"), "utf8");
+const html = fs.readFileSync(path.join(__dirname, "..", "js", "champion-app.js"), "utf8");
 const m = html.match(/\/\* ==CHAMP-GUARD-START==[\s\S]*?==CHAMP-GUARD-END== \*\//);
-assert.ok(m, "blok CHAMP-GUARD tidak ditemukan di champion.html");
+assert.ok(m, "blok CHAMP-GUARD tidak ditemukan di js/champion-app.js");
 const ctx = {};
 vm.createContext(ctx);
 vm.runInContext(m[0] + "\nthis.G={champOk,champConfirmer,champKin,champTor,CG};", ctx);

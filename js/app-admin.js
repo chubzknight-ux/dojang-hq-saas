@@ -2,6 +2,8 @@
 // Satu file supaya urutan eksekusi saat halaman dimuat sama persis dengan versi satu file sebelumnya.
 let __pin = localStorage.getItem("dojang_pin") || "";
 let __tok = localStorage.getItem("dojang_token") || "";
+// Token GitHub dari versi lama pernah disimpan di perangkat: hapus (sekarang hanya diketik saat dipakai)
+try { localStorage.removeItem("dojang_gh_tok"); } catch (e) {}
 let __atok = localStorage.getItem("dojang_atok") || "";
 let __user = localStorage.getItem("dojang_user") || "";
 let __targetClub = localStorage.getItem("dojang_target_club") || "";
@@ -61,6 +63,8 @@ async function __adminLogin() {
     throw e;
   }
   window.__payClub = d.payClub || "";
+  // klub tidak aktif tapi PIN benar: token khusus halaman bayar (disimpan hanya selama tab ini terbuka)
+  try { if (d.payToken) sessionStorage.setItem("dojang_paytok", d.payToken); else sessionStorage.removeItem("dojang_paytok"); } catch (e) {}
   if (!r.ok || !d.token) {
     gateErr = d.error || T("Gagal masuk.", "Sign-in failed.");
     showPin(true);
@@ -1435,7 +1439,7 @@ V.sa = function () {
 };
 V.upd = function () {
   if (__role !== "superadmin" || __club) return V.dash();
-  return `${langBarHtml()}<div class="top"><div><h1>🚀 ${T("Update Aplikasi SaaS (Terpusat)", "Centralized SaaS App Update")}</h1><span class="mu">${T("Sekali update ke main, seluruh dojang klien otomatis mendapat versi terbaru.", "Once updated to main, all client dojangs automatically receive the latest version.")}</span></div></div><div class="sec"><div class="f" style="margin-bottom:10px"><div><label>GitHub Personal Access Token</label><input id="ghTok" type="password" placeholder="github_pat_..." value="${esc(localStorage.getItem("dojang_gh_tok") || "")}"></div><div><label>${T("Judul Commit (opsional)", "Commit Title (optional)")}</label><input id="ghTitle" type="text"></div></div><label>${T("Tempel Kode HTML Update", "Paste Update HTML Code")}</label><textarea id="ghPkg" rows="8" placeholder="<!DOCTYPE html>..."></textarea><div id="ghRes" style="margin-top:10px"></div><p style="margin-top:12px"><button class="btn" data-a="ghRun" data-mode="pr">🔀 ${T("Kirim sebagai Pull Request (cek dulu sebelum merge)", "Send as Pull Request (review before merging)")}</button></p><p class="mu" style="margin:6px 0 0;font-size:12.5px">${T("Update tidak lagi langsung menimpa main: kode yang ditempel bisa berasal dari salinan lama dan menghapus perubahan terbaru. Periksa PR-nya di GitHub, lalu merge.", "Updates no longer overwrite main directly: pasted code may come from an older copy and erase recent changes. Review the PR on GitHub, then merge.")}</p></div>`;
+  return `${langBarHtml()}<div class="top"><div><h1>🚀 ${T("Update Aplikasi SaaS (Terpusat)", "Centralized SaaS App Update")}</h1><span class="mu">${T("Sekali update ke main, seluruh dojang klien otomatis mendapat versi terbaru.", "Once updated to main, all client dojangs automatically receive the latest version.")}</span></div></div><div class="sec"><div class="f" style="margin-bottom:10px"><div><label>GitHub Personal Access Token</label><input id="ghTok" type="password" placeholder="github_pat_..." value="" autocomplete="off"><span class="mu" style="font-size:12px">${T("Token tidak disimpan di perangkat. Pakai token khusus repo ini dengan masa berlaku pendek.", "The token is not stored on this device. Use a token limited to this repo with a short expiry.")}</span></div><div><label>${T("Judul Commit (opsional)", "Commit Title (optional)")}</label><input id="ghTitle" type="text"></div></div><label>${T("Tempel Kode HTML Update", "Paste Update HTML Code")}</label><textarea id="ghPkg" rows="8" placeholder="<!DOCTYPE html>..."></textarea><div id="ghRes" style="margin-top:10px"></div><p style="margin-top:12px"><button class="btn" data-a="ghRun" data-mode="pr">🔀 ${T("Kirim sebagai Pull Request (cek dulu sebelum merge)", "Send as Pull Request (review before merging)")}</button></p><p class="mu" style="margin:6px 0 0;font-size:12.5px">${T("Update tidak lagi langsung menimpa main: kode yang ditempel bisa berasal dari salinan lama dan menghapus perubahan terbaru. Periksa PR-nya di GitHub, lalu merge.", "Updates no longer overwrite main directly: pasted code may come from an older copy and erase recent changes. Review the PR on GitHub, then merge.")}</p></div>`;
 };
 V.lgn = function () {
   const cid = (__club && __club.id) || CLUB_ID;
@@ -1740,7 +1744,7 @@ function draw() {
     if (window.__errRep) window.__errRep(err && err.message, "draw:" + cur, err && err.stack);
     const appEl = $("#app");
     if (appEl)
-      appEl.innerHTML = `${langBarHtml()}<div class="sec"><h2>${T("Terjadi Kendala Tampilan", "Display Error")}</h2><p class="mu">${esc(err && err.message ? err.message : String(err))}</p><p style="margin-top:14px"><button class="btn" onclick="location.reload()">🔄 ${T("Muat Ulang", "Reload")}</button></p></div>`;
+      appEl.innerHTML = `${langBarHtml()}<div class="sec"><h2>${T("Terjadi Kendala Tampilan", "Display Error")}</h2><p class="mu">${esc(err && err.message ? err.message : String(err))}</p><p style="margin-top:14px"><button class="btn" data-reload="1">🔄 ${T("Muat Ulang", "Reload")}</button></p></div>`;
   }
 }
 document.addEventListener("click", (e) => {
@@ -4869,7 +4873,7 @@ document.addEventListener("click", async (e) => {
     const resBox = document.getElementById("ghRes");
     if (!tok || !raw)
       return toast(T("Isi Token GitHub & kode HTML update dulu", "Enter GitHub Token & update HTML code first"));
-    localStorage.setItem("dojang_gh_tok", tok);
+    localStorage.removeItem("dojang_gh_tok");
     const clean = raw
       .replace(new RegExp("^" + BT3 + "[a-zA-Z0-9_-]*\\s*\\n?", "i"), "")
       .replace(new RegExp("\\n?\\s*" + BT3 + "$"), "")

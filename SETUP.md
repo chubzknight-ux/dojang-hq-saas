@@ -59,6 +59,9 @@ Setelah mengubah variabel, deploy ulang.
 - Pembatas percobaan (login admin 10x / 15 menit / IP, login pelatih, portal, ulasan, pembayaran) dihitung **atomik**, jadi ratusan permintaan paralel tidak bisa lolos bersamaan.
 - Daftar nama klub tidak ditampilkan ke publik. Orang tua dan pelatih harus memakai tautan dengan kode klub.
 - Header keamanan di `_headers`: Content-Security-Policy (hanya sumber yang dikenal: situs sendiri, Google Fonts, dan model pose MediaPipe), HSTS, anti-iframe, `nosniff`, kebijakan kamera hanya untuk situs sendiri.
+- **Tanpa skrip inline**: CSP tidak mengizinkan `'unsafe-inline'` untuk skrip, jadi skrip yang disisipkan lewat data (XSS) tidak dijalankan browser. Semua kode ada di file `js/*.js`. Jangan menambah `<script>...</script>` berisi kode di HTML atau atribut `onclick=` / `onload=`: browser akan memblokirnya (tes `tests/csp.test.js` gagal). Pakai `addEventListener` atau atribut `data-...` seperti kode lain.
+- Token GitHub di menu Update App tidak disimpan di perangkat (diketik setiap kali dipakai). Pakai token *fine-grained* khusus repo ini dengan masa berlaku pendek.
+- Halaman bayar tanpa login hanya menampilkan paket & cara bayar. Masa aktif, jumlah murid, tagihan menunggu, dan riwayat bayar hanya untuk admin klub itu / Super Admin. Admin klub yang masa aktifnya habis tetap bisa melihatnya: login dengan PIN benar memberi token khusus halaman bayar (API lain tetap menolak sampai diperpanjang).
 - Koleksi internal (`staff`, `clubs`, `invoices`, `billing_settings`, `ai_usage`, Champion) tidak bisa diubah lewat API data umum. Kuota harian Analisa Video tidak bisa direset oleh admin klub dan dihitung atomik (permintaan bersamaan tidak bisa melewati batas; kuota dikembalikan bila analisa gagal).
 - Batas murid & unit per paket dicek setiap kali data baru dihitung, termasuk saat murid cuti diaktifkan lagi.
 - Unggahan data lewat API dibatasi 2 MB. Data dari pengguna selalu di-escape sebelum tampil.
@@ -121,7 +124,10 @@ Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
 | `js/app-profil-pelatih.js` | Profil & ulasan publik pelatih (`?profil_pelatih=`) |
 | `js/app-pelatih-publik.js` | Tampilan pelatih lama tanpa login (`?pelatih=1`) |
 | `js/tanya.js` | Chatbot Tanya Dojang |
-| `champion.html` | Aplikasi Champion (terpisah) |
+| `js/index-*.js` | Skrip kecil halaman utama (arahkan ke beranda, splash, muat bagian aplikasi, service worker, banner pasang aplikasi) |
+| `champion.html` + `js/champion-app.js` | Aplikasi Champion (terpisah) |
+| `jurus.html` + `js/jurus-app.js` | Tebak Jurus |
+| `beranda.html` + `js/beranda.js` | Halaman depan |
 
 `index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin). **Setiap mengubah berkas di `css/` atau `js/`, naikkan angka `?v=` di `index.html`** (dan angka versi `appVer` di bagian bawah) supaya HP langsung memakai versi baru. Service worker (`sw.js`) mengambil `js/` dan `css/` dari jaringan dulu, dengan salinan untuk dipakai saat offline.
 

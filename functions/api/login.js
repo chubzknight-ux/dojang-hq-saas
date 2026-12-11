@@ -9,7 +9,11 @@ export async function onRequestPost({ env, request }) {
   const user = String((b && b.user) || "").trim().toLowerCase();
   const pin = String((b && b.pin) || "").trim();
   const a = await passwordAuth(env, request, user, pin, cleanSlug((b && b.targetClub) || ""));
-  if (!a.ok) return J({ error: a.error, payClub: a.payClub || "" }, a.status);
+  if (!a.ok) {
+    // klub tidak aktif tapi PIN benar: token hanya berguna di halaman bayar (/api lain tetap menolak dengan 402 sampai diperpanjang)
+    const t = a.status === 402 && a.tokenInfo;
+    return J({ error: a.error, payClub: a.payClub || "", ...(t ? { payToken: await makeAdminToken(env, t.role, t.user, t.clubId, t.pv) } : {}) }, a.status);
+  }
   const t = a.tokenInfo;
   return J({ token: await makeAdminToken(env, t.role, t.user, t.clubId, t.pv), role: a.role });
 }

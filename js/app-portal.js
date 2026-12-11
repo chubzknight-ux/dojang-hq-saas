@@ -435,7 +435,7 @@ async function loadParentPortal(isInitial) {
   if (!pRes) {
     if (isInitial) {
       $("#app").innerHTML =
-        `${langBarHtml()}<div class="sec"><h2>${T("Data Murid Tidak Ditemukan", "Student Data Not Found")}</h2><p class="mu">${T("Pastikan tautan Portal Orang Tua yang Anda buka sudah benar dari " + HEAD() + ". Jika data murid baru saja diimpor ulang, minta tautan terbaru dari menu Murid / Laporan Murid.", "Please make sure you opened the correct Parent Portal link from " + HEAD() + ". If student data was recently re-imported, request the updated link from the Students / Student Report menu.")}</p><p class="mu" style="font-size:13px">ID: <code>${esc(portalId)}</code>${pStatus ? " (HTTP " + pStatus + ")" : ""}</p><p style="margin-top:14px"><button class="btn" onclick="location.reload()">🔄 ${T("Coba Muat Ulang", "Retry")}</button></p></div>`;
+        `${langBarHtml()}<div class="sec"><h2>${T("Data Murid Tidak Ditemukan", "Student Data Not Found")}</h2><p class="mu">${T("Pastikan tautan Portal Orang Tua yang Anda buka sudah benar dari " + HEAD() + ". Jika data murid baru saja diimpor ulang, minta tautan terbaru dari menu Murid / Laporan Murid.", "Please make sure you opened the correct Parent Portal link from " + HEAD() + ". If student data was recently re-imported, request the updated link from the Students / Student Report menu.")}</p><p class="mu" style="font-size:13px">ID: <code>${esc(portalId)}</code>${pStatus ? " (HTTP " + pStatus + ")" : ""}</p><p style="margin-top:14px"><button class="btn" data-reload="1">🔄 ${T("Coba Muat Ulang", "Retry")}</button></p></div>`;
     }
     return;
   }
@@ -446,7 +446,7 @@ async function loadParentPortal(isInitial) {
     } catch (err) {
       if (isInitial)
         $("#app").innerHTML =
-          `${langBarHtml()}<div class="sec"><h2>${T("Terjadi Kendala Menampilkan Portal", "Error Displaying Portal")}</h2><p class="mu">${esc(err.message || "Render error")}</p><p style="margin-top:14px"><button class="btn" onclick="location.reload()">🔄 ${T("Muat Ulang Halaman", "Reload Page")}</button></p></div>`;
+          `${langBarHtml()}<div class="sec"><h2>${T("Terjadi Kendala Menampilkan Portal", "Error Displaying Portal")}</h2><p class="mu">${esc(err.message || "Render error")}</p><p style="margin-top:14px"><button class="btn" data-reload="1">🔄 ${T("Muat Ulang Halaman", "Reload Page")}</button></p></div>`;
     }
   }
 }
