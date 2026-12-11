@@ -80,7 +80,8 @@ export async function onRequestPost({ request, env }) {
     return Response.json({ error: "Terlalu banyak percobaan. Coba lagi 15 menit lagi." }, { status: 429 });
   const id = String(body.id || "").trim().replace(/^\/+|\/+$/g, "").slice(0, 120);
   const typed = String(body.name || "").slice(0, 120);
-  const WRONG = Response.json({ error: "Nama anak tidak cocok. Periksa ejaannya lalu coba lagi." }, { status: 403 });
+  const typedWa = String(body.wa || "").replace(/\D/g, "").slice(-4);
+  const WRONG = Response.json({ error: "Nama anak atau 4 angka terakhir nomor WA tidak cocok. Periksa lalu coba lagi." }, { status: 403 });
   const st = id ? await findStudent(env, id) : null;
   if (!st || !st.clubId) return WRONG;
   // batas tambahan per murid (menahan tebakan dari banyak jaringan sekaligus)
@@ -91,7 +92,10 @@ export async function onRequestPost({ request, env }) {
   const family = fk ? students.filter(s => s.id === st.id || famKey(s) === fk) : [st];
   // body.self: akses murid langsung (Champion) — nama harus cocok dengan murid itu sendiri, token hanya untuk dia (tanpa saudara)
   const self = body.self === true;
-  if (!(self ? nameMatches(typed, st.n, st.id) : family.some(s => nameMatches(typed, s.n, st.id)))) return WRONG;
+  // Portal orang tua: nama anak DAN 4 angka terakhir nomor WA orang tua yang terdaftar (murid tanpa nomor WA: cukup nama).
+  // Nama anak mudah diketahui orang lain (teman sekelas, dll.), nomor WA orang tua tidak.
+  const waOk = s => { const w = cleanWaP(s.wa); return w.length < 8 || (typedWa.length === 4 && w.slice(-4) === typedWa); };
+  if (!(self ? nameMatches(typed, st.n, st.id) : family.some(s => nameMatches(typed, s.n, st.id) && waOk(s)))) return WRONG;
   const { blocked } = await clubOf(env, st.clubId);
   if (blocked) return Response.json({ error: "Portal dojang ini sedang tidak aktif." }, { status: 402 });
   return Response.json({ ok: true, token: await makeToken(env, (self ? [st] : family).map(s => String(s.id)), st.clubId), ids: (self ? [st] : family).map(s => String(s.id)) }, { headers: { "Cache-Control": "no-store" } });

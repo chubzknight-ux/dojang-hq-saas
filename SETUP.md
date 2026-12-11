@@ -49,7 +49,8 @@ Setelah mengubah variabel, deploy ulang.
 
 ## Keamanan
 - Login admin dibatasi 10 percobaan per 15 menit per IP **dan** 20 percobaan per 15 menit per username (menahan tebakan PIN dari banyak IP). Login pelatih: 15x / 15 menit per IP dan 5x / 15 menit per akun; admin yang memberi sandi baru membuka kunci akun pelatih itu.
-- PIN admin klub minimal 6 karakter (disarankan 8+ campuran huruf dan angka).
+- PIN admin klub minimal 8 karakter, campuran huruf dan angka (berlaku saat PIN baru dibuat / diganti; PIN lama tetap bisa dipakai masuk).
+- Portal Orang Tua: selain nama anak, orang tua mengetik **4 angka terakhir nomor WA** yang terdaftar di data murid (murid tanpa nomor WA cukup nama). Orang tua yang sudah pernah membuka portal di HP-nya tidak diminta lagi sampai tokennya habis (180 hari).
 - Token Super Admin tidak memuat hash PIN (versi PIN di token dibuat dengan HMAC `TOKEN_SECRET`), jadi token yang bocor tidak bisa dipakai menebak `SUPERADMIN_PIN` secara offline.
 - Sandi pelatih dan PIN admin klub disimpan ter-hash (PBKDF2). PIN lama yang masih berupa teks otomatis di-hash saat admin klub berhasil masuk berikutnya.
 - Setelah masuk, aplikasi memakai token bertanda tangan (admin klub 7 hari, Super Admin 12 jam). PIN tidak disimpan di HP dan tidak dikirim di tiap permintaan. Mengganti PIN (atau `SUPERADMIN_PIN`) otomatis mengeluarkan sesi lama.

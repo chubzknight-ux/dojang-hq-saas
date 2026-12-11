@@ -22,7 +22,7 @@ async function clubDoc(b, cur) {
   const { adminPin, adminPinHash: _ignored, ...rest } = b;
   if ("logo" in rest) rest.logo = safeImg(rest.logo);
   const pin = String(adminPin || "").trim();
-  if (pin && pin.length < 6) throw new PinError("PIN admin minimal 6 karakter (disarankan 8 atau lebih, campuran huruf dan angka).");
+  if (pin && (pin.length < 8 || !/[a-z]/i.test(pin) || !/\d/.test(pin))) throw new PinError("PIN admin minimal 8 karakter, campuran huruf dan angka.");
   if (pin) return { ...rest, adminPinHash: await hashPin(pin) };
   if (cur && cur.adminPinHash) return { ...rest, adminPinHash: cur.adminPinHash };
   if (cur && cur.adminPin) return { ...rest, adminPin: cur.adminPin }; // PIN lama (teks), di-hash saat admin klub masuk

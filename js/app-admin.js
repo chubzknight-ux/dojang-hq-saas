@@ -4809,7 +4809,7 @@ document.addEventListener("click", async (e) => {
     const uPin = (document.getElementById("sc_pin")?.value || "").trim();
     if (!nm || !cid || (!uPin && !(edClub && edClub.isEdit)))
       return toast(T("Nama dojang, Slug ID, dan PIN wajib diisi", "Dojang name, Slug ID, and PIN are required"));
-    if (uPin && uPin.length < 6) return toast(T("PIN admin minimal 6 karakter (disarankan 8+, campuran huruf dan angka)", "Admin PIN must be at least 6 characters (8+ with letters and numbers recommended)"));
+    if (uPin && (uPin.length < 8 || !/[a-z]/i.test(uPin) || !/\d/.test(uPin))) return toast(T("PIN admin minimal 8 karakter, campuran huruf dan angka", "Admin PIN must be at least 8 characters, mixing letters and numbers"));
     const payload = {
       name: nm,
       adminUser: uName,

@@ -57,7 +57,7 @@ test("pelatih: hanya murid di unitnya, tanpa iuran/tarif/WA", { skip }, async ()
 
 test("orang tua: hanya anaknya (dan nama saudara), wajib token portal yang cocok", { skip }, async () => {
   const { w, sent } = await setup();
-  const v = await w.call("POST", "/api/portal", { body: { action: "verify", id: "alya-g", name: "Alya Putri" } });
+  const v = await w.call("POST", "/api/portal", { body: { action: "verify", id: "alya-g", name: "Alya Putri", wa: "0001" } });
   assert.ok(v.body.token, JSON.stringify(v.body));
   const H = { "X-Portal-Token": v.body.token };
   const r = await ask(w, H, "Bagaimana perkembangan anak saya?", { portal: "alya-g" });
@@ -151,7 +151,7 @@ test("jawaban cepat menghormati hak akses: pelatih tidak melihat iuran, orang tu
   assert.match(pay.body.reply, /hanya bisa dilihat admin/);
   const low = await ask(w, P, "siapa yang jarang hadir?");
   assert.doesNotMatch(low.body.reply, /Kevin/);
-  const v = await w.call("POST", "/api/portal", { body: { action: "verify", id: "alya-g", name: "Alya Putri" } });
+  const v = await w.call("POST", "/api/portal", { body: { action: "verify", id: "alya-g", name: "Alya Putri", wa: "0001" } });
   const o = await ask(w, { "X-Portal-Token": v.body.token }, "berapa kali anak saya hadir?", { portal: "alya-g" });
   assert.equal(o.body.quick, true);
   assert.match(o.body.reply, /Alya Putri hadir 1x/);

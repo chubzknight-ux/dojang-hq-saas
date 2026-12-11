@@ -40,9 +40,10 @@ window.__chatCtx = () => {
 };
 function renderPortalVerify(errMsg) {
   const lu = getLogoUri(),
-    keep = (document.getElementById("pvName") || {}).value || "";
+    keep = (document.getElementById("pvName") || {}).value || "",
+    keepWa = (document.getElementById("pvWa") || {}).value || "";
   $("#app").innerHTML =
-    `${langBarHtml()}<div class="sec" style="max-width:440px;margin:24px auto 0"><div style="text-align:center"><img class="hero-logo" src="${esc(lu)}" style="${lu ? "" : "display:none"};margin:0 auto 10px" alt=""></div><h2 style="text-align:center;margin-bottom:6px">${T("Portal Orang Tua", "Parent Portal")}</h2><p class="mu" style="text-align:center;margin:0 0 16px">${T("Demi keamanan data anak, ketik <b>nama anak Anda</b> untuk membuka portal. Cukup sekali di HP ini.", "To keep your child's data safe, type <b>your child's name</b> to open the portal. Only once on this phone.")}</p><form id="pvForm" novalidate><label for="pvName">${T("Nama anak", "Child's name")}</label><input id="pvName" type="text" autocomplete="off" autocapitalize="words" maxlength="120" placeholder="${T("Contoh: Budi atau Budi Santoso", "e.g. Budi or Budi Santoso")}" value="${esc(keep)}" style="font-size:16px;margin-bottom:8px"><p id="pvErr" style="color:var(--rd);font-size:13.5px;margin:0 0 10px;${errMsg ? "" : "display:none"}">${esc(errMsg || "")}</p><button class="btn" type="submit" id="pvBtn" style="width:100%;box-sizing:border-box;text-align:center">${T("Buka Portal", "Open Portal")}</button></form><p class="mu" style="font-size:12.5px;margin:14px 0 0">${T("Punya lebih dari satu anak di dojang ini? Nama salah satu anak sudah cukup.", "More than one child at this dojang? One child's name is enough.")}</p></div>`;
+    `${langBarHtml()}<div class="sec" style="max-width:440px;margin:24px auto 0"><div style="text-align:center"><img class="hero-logo" src="${esc(lu)}" style="${lu ? "" : "display:none"};margin:0 auto 10px" alt=""></div><h2 style="text-align:center;margin-bottom:6px">${T("Portal Orang Tua", "Parent Portal")}</h2><p class="mu" style="text-align:center;margin:0 0 16px">${T("Demi keamanan data anak, ketik <b>nama anak Anda</b> dan <b>4 angka terakhir nomor WA</b> Anda yang terdaftar di dojang. Cukup sekali di HP ini.", "To keep your child's data safe, type <b>your child's name</b> and the <b>last 4 digits of your WhatsApp number</b> registered at the dojang. Only once on this phone.")}</p><form id="pvForm" novalidate><label for="pvName">${T("Nama anak", "Child's name")}</label><input id="pvName" type="text" autocomplete="off" autocapitalize="words" maxlength="120" placeholder="${T("Contoh: Budi atau Budi Santoso", "e.g. Budi or Budi Santoso")}" value="${esc(keep)}" style="font-size:16px;margin-bottom:8px"><label for="pvWa">${T("4 angka terakhir nomor WA orang tua", "Last 4 digits of parent's WhatsApp")}</label><input id="pvWa" type="text" inputmode="numeric" autocomplete="off" maxlength="4" pattern="[0-9]*" placeholder="${T("Contoh: 7788", "e.g. 7788")}" value="${esc(keepWa)}" style="font-size:16px;margin-bottom:4px;letter-spacing:3px"><p class="mu" style="font-size:12px;margin:0 0 8px">${T("Kosongkan bila dojang belum mencatat nomor WA Anda.", "Leave empty if the dojang has no WhatsApp number on file for you.")}</p><p id="pvErr" style="color:var(--rd);font-size:13.5px;margin:0 0 10px;${errMsg ? "" : "display:none"}">${esc(errMsg || "")}</p><button class="btn" type="submit" id="pvBtn" style="width:100%;box-sizing:border-box;text-align:center">${T("Buka Portal", "Open Portal")}</button></form><p class="mu" style="font-size:12.5px;margin:14px 0 0">${T("Punya lebih dari satu anak di dojang ini? Nama salah satu anak sudah cukup.", "More than one child at this dojang? One child's name is enough.")}</p></div>`;
   const f = document.getElementById("pvForm");
   f.onsubmit = async (ev) => {
     ev.preventDefault();
@@ -59,7 +60,7 @@ function renderPortalVerify(errMsg) {
       const r = await fetch("/api/portal", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "verify", id: portalId, name: nm }),
+        body: JSON.stringify({ action: "verify", id: portalId, name: nm, wa: (document.getElementById("pvWa") || {}).value || "" }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.token) {

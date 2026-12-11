@@ -163,3 +163,28 @@ test("ID dokumen baru di aplikasi admin memakai generator kriptografi", () => {
   const line = src.split("\n").find(l => l.startsWith("const __rid"));
   assert.ok(line && /crypto\.getRandomValues/.test(line) && !/Math\.random/.test(line));
 });
+
+test("portal: nama anak saja tidak cukup bila nomor WA orang tua tercatat", opt, async () => {
+  const w = await world();
+  w.put("students", "rafi-g", { n: "Rafi Pratama", clubId: "garuda", wa: "0812-3456-7788" });
+  w.put("students", "sasa-g", { n: "Sasa Pratama", clubId: "garuda", wa: "081234567788" });   // saudara (WA sama)
+  w.put("students", "tanpa-g", { n: "Tono Wijaya", clubId: "garuda" });                     // tanpa nomor WA
+  let ip = 0;
+  const v = (id, name, wa) => w.call("POST", "/api/portal", { body: { action: "verify", id, name, wa }, ip: "3.3.4." + ++ip });
+  assert.equal((await v("rafi-g", "Rafi Pratama")).status, 403, "tanpa 4 angka WA");
+  assert.equal((await v("rafi-g", "Rafi Pratama", "1234")).status, 403, "4 angka salah");
+  const ok = await v("rafi-g", "Rafi Pratama", "7788");
+  assert.ok(ok.body.token);
+  assert.deepEqual(ok.body.ids.sort(), ["rafi-g", "sasa-g"]);
+  assert.ok((await v("rafi-g", "Sasa", "7788")).body.token, "nama saudara + WA");
+  assert.equal((await v("rafi-g", "Orang Lain", "7788")).status, 403, "WA benar tapi nama salah");
+  assert.ok((await v("tanpa-g", "Tono Wijaya")).body.token, "murid tanpa WA: cukup nama");
+});
+
+test("PIN admin klub baru minimal 8 karakter, huruf dan angka", opt, async () => {
+  const w = await world();
+  const S = await w.login("superadmin", "super-test-2026-abc");
+  for (const pin of ["abc123", "abcdefgh", "12345678"])
+    assert.equal((await w.call("PATCH", "/api/docs/clubs/macan", { headers: S, body: { adminPin: pin } })).status, 400, pin);
+  assert.equal((await w.call("PATCH", "/api/docs/clubs/macan", { headers: S, body: { adminPin: "macan2027x" } })).status, 200);
+});
