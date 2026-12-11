@@ -22,6 +22,14 @@ const mods = {};
 const load = async n => mods[n] || (mods[n] = await import(pathToFileURL(path.join(api, n + ".js")).href));
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json", ".webm": "video/webm" };
 
+const SEC_HEADERS = (() => {
+  const out = {};
+  try {
+    const blk = (fs.readFileSync(path.join(repo, "_headers"), "utf8").split(/\n(?=\S)/).find(b => b.startsWith("/*")) || "").split("\n").slice(1);
+    for (const l of blk) { const m = /^\s+([A-Za-z-]+):\s*(.+)$/.exec(l); if (m && m[1] !== "Strict-Transport-Security") out[m[1]] = m[2].trim(); }
+  } catch (e) { /* tanpa _headers */ }
+  return out;
+})();
 http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, "http://x");
@@ -44,7 +52,9 @@ http.createServer(async (req, res) => {
     if (!path.extname(p) && fs.existsSync(path.join(repo, p + ".html"))) p += ".html";   // seperti Cloudflare Pages: /beranda → beranda.html
     const f = path.join(repo, p);
     if (!f.startsWith(path.resolve(repo)) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end("nf"); }
-    res.writeHead(200, { "content-type": MIME[path.extname(f)] || "application/octet-stream", "cache-control": "no-store" });
+    // halaman HTML diberi header keamanan yang sama dengan Cloudflare (blok "/*" di _headers), supaya tes UI ikut menguji CSP
+    const sec = path.extname(f) === ".html" ? SEC_HEADERS : {};
+    res.writeHead(200, { ...sec, "content-type": MIME[path.extname(f)] || "application/octet-stream", "cache-control": "no-store" });
     fs.createReadStream(f).pipe(res);
   } catch (e) { console.error(e); res.writeHead(500); res.end(String(e)); }
 }).listen(+port, () => console.log("siap di", port));

@@ -1736,7 +1736,10 @@ function payUi(root, clubId, opts) {
   const perMonth = (pl, m) => Math.round(price(pl, m) / m / 1000) * 1000;
   async function load() {
     try {
-      const r = await fetch(api("club=" + encodeURIComponent(clubId)), { cache: "no-store" });
+      // token admin (atau token bayar dari login klub yang masa aktifnya habis): detail tagihan & masa aktif hanya untuk admin klub
+      let tk = "";
+      try { tk = localStorage.getItem("dojang_atok") || sessionStorage.getItem("dojang_paytok") || ""; } catch (e) {}
+      const r = await fetch(api("club=" + encodeURIComponent(clubId)), { cache: "no-store", headers: tk ? { "X-Dojang-Admin-Token": tk } : {} });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
         S.err = d.error || T("Gagal memuat data pembayaran.", "Could not load payment data.");
@@ -1764,6 +1767,7 @@ function payUi(root, clubId, opts) {
       if (r.ok && d.invoice) {
         if (d.invoice.status === "paid") {
           S.paid = d.invoice;
+          S.paidClub = d.club || null;
           S.inv = "";
           await load();
           return;
@@ -1812,14 +1816,16 @@ function payUi(root, clubId, opts) {
     const c = I.club,
       today = I.today;
     const expired = c.status === "suspended" || (c.expiresAt && c.expiresAt < today);
-    const badge = expired
+    const badge = I.full === false
+      ? ""
+      : expired
       ? `<span class="pill warn">${c.status === "suspended" ? T("Ditangguhkan", "Suspended") : T("Berakhir ", "Expired ") + esc(c.expiresAt)}</span>`
       : `<span class="pill ok">${T("Aktif s/d ", "Active until ")}${esc(c.expiresAt || "∞")}</span>`;
     const pl = I.plans.find((p) => p.id === S.plan);
     let h = `<div style="max-width:620px;margin:0 auto">`;
     h += `<div class="sec" style="display:flex;gap:12px;align-items:center;margin-bottom:16px">${safeImg(c.logo) ? `<img src="${esc(c.logo)}" alt="" style="width:52px;height:52px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px">` : ""}<div><h2 style="margin:0">💳 ${T("Langganan", "Subscription")} · ${esc(c.name)}</h2><div style="margin-top:4px">${badge} ${c.plan ? `<span class="pill">${esc(c.plan)}</span>` : ""}${I.limits ? ` <span class="pill">👥 ${I.usage ? I.usage.students : 0}/${I.limits.maxStudents || "∞"} ${T("murid", "students")}</span> <span class="pill">🏢 ${I.usage ? I.usage.units : 0}/${I.limits.maxUnits || "∞"} ${T("unit", "units")}</span>${I.limits.ai ? ` <span class="pill ok">🎥 AI</span>` : ""}` : ""}</div></div></div>`;
     if (S.paid)
-      h += `<div class="sec" style="border-top:4px solid var(--ok)"><h2>✅ ${T("Pembayaran diterima!", "Payment received!")}</h2><p style="margin:0 0 6px">${T("Terima kasih. Masa aktif Dojang HQ kini sampai", "Thank you. Your Dojang HQ is now active until")} <b>${esc(c.expiresAt)}</b>.</p><a class="btn" href="/?club=${encodeURIComponent(c.id)}">🚪 ${T("Masuk ke aplikasi", "Open the app")}</a></div>`;
+      h += `<div class="sec" style="border-top:4px solid var(--ok)"><h2>✅ ${T("Pembayaran diterima!", "Payment received!")}</h2><p style="margin:0 0 6px">${T("Terima kasih. Masa aktif Dojang HQ kini sampai", "Thank you. Your Dojang HQ is now active until")} <b>${esc((S.paidClub || c).expiresAt || "-")}</b>.</p><a class="btn" href="/?club=${encodeURIComponent(c.id)}">🚪 ${T("Masuk ke aplikasi", "Open the app")}</a></div>`;
     else if (S.checking)
       h += `<div class="sec" style="border-top:4px solid #F2B600"><h2>⏳ ${T("Memeriksa pembayaran…", "Checking payment…")}</h2><p class="mu" style="margin:0">${T("Halaman ini otomatis berubah setelah pembayaran terdeteksi (bisa sampai 1–2 menit).", "This page updates automatically once the payment is detected (may take 1–2 minutes).")}</p></div>`;
     if (S.err) h += `<div class="sec" style="color:var(--rd);font-weight:600">${esc(S.err)}</div>`;
@@ -2072,3 +2078,6 @@ if (params.has("panduan")) {
         ? "pelatih-publik"
         : "admin";
 }
+
+// Tombol "Muat Ulang" di layar galat (tanpa onclick inline, supaya lolos CSP tanpa unsafe-inline)
+document.addEventListener("click", e => { if (e.target.closest && e.target.closest("[data-reload]")) location.reload(); });

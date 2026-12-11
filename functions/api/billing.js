@@ -1,7 +1,9 @@
 // Dojang HQ SaaS - API pembayaran langganan
 //
 // PUBLIK (tanpa login, cukup kode klub; supaya klub yang masa aktifnya sudah habis tetap bisa membayar):
-//   GET  /api/billing?club=KODE          info klub, paket + harga, cara bayar, tagihan yang masih menunggu
+//   GET  /api/billing?club=KODE          paket + harga, cara bayar, nama klub. Detail klub (masa aktif, jumlah murid, tagihan menunggu,
+//                                        riwayat bayar) HANYA untuk admin klub itu / Super Admin (header X-Dojang-Admin-Token;
+//                                        token admin klub yang masa aktifnya habis tetap diterima di sini)
 //   GET  /api/billing?invoice=ID         status satu tagihan
 //   POST {action:"create", club, plan, months, name}                               buat tagihan transfer
 //   POST {action:"claim", invoice, note}                                         "Saya sudah transfer" (manual)
@@ -17,6 +19,16 @@ import {
   DURATIONS, clip, wibToday, loadSettings, priceFor, loadClubRow, loadInvoice, saveInvoice, markPaid, planOfClub, usageOf, normPlan,
   publicInvoice, randId
 } from "./_billing.js";
+
+// Info minimum untuk siapa saja yang tahu kode klub (tanpa masa aktif, pelatih utama, jumlah murid, atau riwayat bayar)
+const clubPublic = c => ({ id: c.id, name: c.name || c.id, plan: c.plan || "", logo: safeImg(c.logo, 60000) });
+// Admin klub ini (token sah, termasuk klub yang sedang tidak aktif) atau Super Admin?
+async function isOwner(env, request, clubId) {
+  if (!request.headers.get("X-Dojang-Admin-Token")) return false;
+  const a = await authenticate(env, request);
+  if (a.ok) return a.role === "superadmin" || a.clubId === clubId;
+  return a.status === 402 && a.payClub === clubId;     // token sah, klub tidak aktif: tetap boleh melihat tagihannya
+}
 
 const clubView = c => ({
   id: c.id, name: c.name || c.id, plan: c.plan || "", expiresAt: c.expiresAt || "", status: c.status || "active",
@@ -88,6 +100,22 @@ export async function onRequestGet({ env, request }) {
   const club = await loadClubRow(env, clubId);
   if (!club) return J({ error: "Kode dojang tidak ditemukan." }, 404);
   const s = await loadSettings(env);
+  const manualReady0 = !!(s.bank.number || s.qrisImage);
+  if (!(await isOwner(env, request, clubId))) {
+    // tanpa login: cukup untuk memilih paket & membuat tagihan (tagihan yang sama otomatis dipakai ulang saat dibuat lagi)
+    return J({
+      full: false,
+      club: clubPublic(club),
+      today: wibToday(),
+      plans: s.plans,
+      discounts: s.discounts,
+      durations: DURATIONS,
+      manual: manualReady0 ? { bank: s.bank, qrisImage: s.qrisImage } : null,
+      contactWa: s.contactWa,
+      pending: null,
+      history: []
+    });
+  }
   // tagihan menunggu terakhir milik klub ini (supaya tidak membuat dobel)
   const rs = await env.DB.prepare("SELECT id, data FROM docs WHERE coll='invoices' AND json_extract(data,'$.clubId')=?").bind(clubId).all();
   let invs = [];
@@ -97,6 +125,7 @@ export async function onRequestGet({ env, request }) {
   const history = invs.filter(i => i.status === "paid").slice(0, 6).map(publicInvoice);
   const manualReady = !!(s.bank.number || s.qrisImage);
   return J({
+    full: true,
     club: clubView(club),
     today: wibToday(),
     plans: s.plans,
