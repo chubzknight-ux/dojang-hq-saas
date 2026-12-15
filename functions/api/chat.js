@@ -97,7 +97,7 @@ export function clubContext(role, raw, today) {
   const active = F.list.filter(x => !x.st.cuti), cuti = F.list.filter(x => isCutiOnly(x.st)).length;
   L.push(`Murid aktif: ${active.length}${cuti ? `, cuti: ${cuti}` : ""}${(d.students || []).length > MAX_STUDENTS ? ` (ditampilkan ${MAX_STUDENTS} pertama)` : ""}`);
   if (showPay) L.push(`Iuran ${ym}: ${active.filter(x => !x.owed.includes(ym)).length} dari ${active.length} murid aktif sudah bayar atau bebas iuran. Aturan iuran saat cuti/libur di klub ini: ${F.mode === "prorata" ? "PRO-RATA (iuran dipotong per hari cuti + hari libur bulan yang dicentang, dibulatkan Rp 1.000)" : "SEPARUH BULAN (bulan bebas iuran bila cuti minimal separuh bulan atau dicentang di pengumuman libur)"}`);
-  L.push("Daftar murid (nama · unit · sabuk · usia · kelas sekolah · hadir 30 hari / sesi unit · terakhir hadir · nilai · status" + (showPay ? " · iuran" : "") + "):");
+  L.push("Daftar murid (nama · unit · sabuk · usia · kelas sekolah · hadir 30 hari / sesi unit · terakhir hadir · rata-rata nilai · status" + (showPay ? " · iuran" : "") + "):");
   for (const x of F.list) {
     const st = x.st;
     // murid yang sudah berhenti hanya disebut bila masih punya tunggakan
@@ -107,8 +107,7 @@ export function clubContext(role, raw, today) {
     if (st.kls) parts.push("kelas " + s(st.kls, 12));
     parts.push(`hadir ${x.hadir}/${x.ses}`);
     if (x.last) parts.push("terakhir hadir " + x.last);
-    if (st.pct != null && st.pct !== "") parts.push(`nilai ${Math.round(Number(st.pct) || 0)}%`);
-    if (st.sk && typeof st.sk === "object") { const sk = Object.entries(st.sk).filter(([, v]) => v != null && v !== "").map(([k, v]) => `${s(k, 14)} ${Math.round(Number(v) || 0)}`); if (sk.length) parts.push("(" + sk.join(", ") + ")"); }
+    parts.push(x.skor ? `rata-rata nilai ${x.skor.toFixed(1)}/5` : "belum dinilai");
     if (x.evalDate) parts.push("dinilai " + x.evalDate);
     if (st.siap) parts.push("SIAP UJIAN");
     if (isKel(st)) parts.push("SUDAH BERHENTI dari klub" + (st.keluarTgl ? " sejak " + s(st.keluarTgl, 10) : ""));
@@ -164,11 +163,14 @@ export function clubFacts(role, raw, today) {
   }
   // iuran: bulan yang dicatat klub, maks. 6 bulan terakhir (bulan ini selalu dihitung)
   const payMonths = new Map(payments.map(p => [ymOf(p.month || p.id), new Set(truthyIds(p.ids))]));
-  const lastEval = new Map();
+  const lastEval = new Map(), skorBy = new Map();
   for (const e of evaluations) {
     if (e.type === "coach_eval") continue;
     const date = s(e.date || String(e.id).slice(0, 10), 10);
-    for (const id of Object.keys(e.ev || {})) if (!lastEval.has(id) || lastEval.get(id) < date) lastEval.set(id, date);
+    for (const id of Object.keys(e.ev || {})) {
+      if (!lastEval.has(id) || lastEval.get(id) < date) lastEval.set(id, date);
+      (skorBy.get(id) || skorBy.set(id, []).get(id)).push(...skorOf(e.ev[id]));
+    }
   }
   const list = students.map(st => {
     const id = String(st.id), us = unitsOf(st);
@@ -183,7 +185,7 @@ export function clubFacts(role, raw, today) {
     // sesi murid ini: tanggal latihan unitnya, tanpa sebelum mulai berlatih dan tanpa masa cuti (hari ia hadir tetap dihitung)
     const ds = new Set();
     for (const u of us) for (const d of unitDates.get(u) || []) if ((d >= from && !inCuti(st, d)) || hadirOn.has(id + "|" + d)) ds.add(d);
-    return { st, id, us, ses: ds.size, hadir: presentBy.get(id) || 0, last: lastBy.get(id) || "", evalDate: lastEval.get(id) || "", owed };
+    return { st, id, us, ses: ds.size, hadir: presentBy.get(id) || 0, last: lastBy.get(id) || "", evalDate: lastEval.get(id) || "", skor: rata(skorBy.get(id) || []), owed };
   });
   return { list, ym, mode, unitSes: new Map([...unitDates].map(([u, ds]) => [u, ds.size])) };
 }
@@ -285,11 +287,24 @@ function unpaidMonths(raw, today) {
   return (raw.payments || []).filter(p => !p.lunas && !p.libur && !p.cuti && !p.baru && String(p.month) >= start && String(p.month) <= ym).map(p => String(p.month)).slice(-6);
 }
 
+// Nilai 1-5 dari satu penilaian (kolom lama t / f / k ikut dibaca), sama dengan readEvalFieldScore di js/app-core.js
+const SKOR = [["poomsae", "t"], ["kyorugi", "t"], ["kekuatan", "f"], ["kelenturan", "f"], ["disiplin", "k"]];
+const num15 = v => { const n = Number(v); return v !== "" && v != null && n >= 1 && n <= 5 ? n : 0; };
+const skorOf = e => (e && typeof e === "object" ? SKOR.map(([k, l]) => num15(e[k]) || num15(e[l])).filter(Boolean) : []);
+const rata = l => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0);
+// Progres sabuk dihitung ulang (kolom pct di data murid usang), sama dengan prog di admin dan portal
+export function progres(st, raw) {
+  const sejak = String(st.sejak || ""), ses = (raw.attendance || []).filter(a => String(a.id) >= sejak);
+  const sk = (raw.evaluations || []).filter(e => String(e.date || e.id || "") >= sejak).flatMap(skorOf);
+  const att = ses.length ? Math.round(ses.filter(a => a.hadir).length / ses.length * 100) / 100 : 0;
+  return Math.round((rata(sk) / 5 * 0.7 + att * 0.3) * 100);
+}
+
 export function portalContext(raw, today) {
   const st = raw.student || {}, club = raw.club || {};
   const L = [`Klub: ${s(club.name, 80)} · Kepala pelatih: ${s(club.headCoach, 60)}`];
   L.push(`Anak: ${s(st.n, 60)} · unit ${unitsOf(st).join(" + ")} · sabuk ${belt(st.bi)}${Number(st.a) > 0 ? " · " + st.a + " th" : ""}${st.kls ? " · kelas " + s(st.kls, 12) : ""}${isKel(st) ? " · SUDAH BERHENTI dari klub" + (st.keluarTgl ? " sejak " + s(st.keluarTgl, 10) : "") : st.cuti ? " · sedang CUTI" : ""}${st.siap ? " · sudah ditandai SIAP UJIAN kenaikan sabuk" : ""}${st.sejak ? " · berlatih sejak " + s(st.sejak, 10) : ""}`);
-  if (st.pct != null) L.push(`Nilai gabungan: ${Math.round(Number(st.pct) || 0)}%` + (st.sk ? " (" + Object.entries(st.sk).map(([k, v]) => `${s(k, 14)} ${Math.round(Number(v) || 0)}`).join(", ") + ")" : ""));
+  L.push(`Progres ke sabuk berikutnya: ${progres(st, raw)}% (70% nilai + 30% kehadiran sejak sabuk sekarang)`);
   if (st.note) L.push("Catatan pelatih: " + s(st.note, 300));
   if (Array.isArray(st.sabukHist) && st.sabukHist.length) L.push("Riwayat sabuk: " + st.sabukHist.slice(-6).map(h => `${belt(h.bi)} ${s(h.t || h.date, 10)}`).join(", "));
   if ((raw.siblings || []).length) L.push("Saudara di klub ini: " + raw.siblings.map(x => s(x.n, 40)).join(", ") + " (data saudara bisa dilihat dengan membuka portal masing-masing)");

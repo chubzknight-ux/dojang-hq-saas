@@ -4,6 +4,7 @@
 // Semua data pelatih tersimpan di tabel "docs", koleksi "staff", dengan id "<klub>__<username>".
 
 import { J, authenticate, cleanSlug, getDoc, putDoc, clubRows, ensureSchema, rlBump, rlClear, safeImg } from "./_auth.js";
+import { unitSesi, unitKeys, hadirDi } from "./_libur.js";
 
 const enc = new TextEncoder();
 const ITER = 100000;               // batas maksimum PBKDF2 di Cloudflare Workers
@@ -126,7 +127,7 @@ function cleanAttendance(user, id, d, scope) {
   const keys = Object.keys(d.ids);
   if (keys.length > 3000) return { error: "Data terlalu besar.", status: 413 };
   const ids = {};
-  for (const k of keys) if (validSid(k) && (!scope || scope.ids.has(k))) ids[k] = !!d.ids[k];
+  for (const k of keys) if (validSid(k) && (!scope || scope.ids.has(k))) ids[k] = typeof d.ids[k] === "string" ? d.ids[k].trim().slice(0, 200) || false : !!d.ids[k]; // teks = unit tempat murid 2 unit latihan
   if (scope && keys.length && !Object.keys(ids).length) return { error: "Murid tersebut di luar unit yang boleh Anda akses.", status: 403 };
   return { clean: { clubId: user.clubId, date: id, ids } };
 }
@@ -292,6 +293,10 @@ export async function onRequestGet({ request, env }) {
 
   const out = { students: [], attendance: [], evaluations: [], classes: [], coaches: [], units: [], pengumuman: [], tc: [], tc_absen: [] };
   const tcSeen = new Map(), tcAbs = [];
+  // akun satu unit tidak menerima murid unit lain, jadi aplikasinya tidak bisa menebak di mana murid 2 unit latihan: diisikan dari sini
+  const pick = c => rows.filter(r => r.coll === c).map(r => ({ id: r.id, ...r.d }));
+  const stu = scope ? new Map(pick("students").map(s => [s.id, unitKeys(s)])) : null;
+  const sesi = scope ? unitSesi(pick("students"), pick("attendance"), pick("pengumuman"), pick("classes")) : null;
   for (const { coll, id, d } of rows) {
     if (coll === "students") {
       if (scope && !scope.ids.has(id)) continue;
@@ -300,7 +305,10 @@ export async function onRequestGet({ request, env }) {
     } else if (coll === "attendance") {
       if (scope) {
         const ids = {};
-        for (const k of Object.keys(d.ids || {})) if (scope.ids.has(k)) ids[k] = d.ids[k];
+        for (const k of Object.keys(d.ids || {})) if (scope.ids.has(k)) {
+          const us = stu.get(k) || [];
+          ids[k] = d.ids[k] && us.length > 1 ? hadirDi(d.ids[k], us, sesi.get(String(id).slice(0, 10))).join("|") || true : d.ids[k];
+        }
         if (!Object.keys(ids).length) continue;
         d.ids = ids;
       }

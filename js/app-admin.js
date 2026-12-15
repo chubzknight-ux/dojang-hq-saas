@@ -1686,9 +1686,12 @@ function draw() {
         });
     });
     LIBUR_SKIP = liburSkipFor(Um);
-    const attPct = attOf(S);
+    const attPct = attOf(S),
+      // progres sabuk: kehadiran sejak sabuk sekarang, sama dengan nilainya dan dengan portal orang tua
+      attBelt = attCalc(S, A, Um, "", { all: SK_ALL(), jad: J, dari: (s) => s.sejak });
     S.forEach((s) => {
       s.att = (attPct.get(s.id) || {}).pct || 0;
+      s.attB = (attBelt.get(s.id) || {}).pct || 0;
       s.pct = prog(s);
       const sEvs = evBy.get(s.id) || [];
       s.sk = computeStudentSkills(s._rawSk, sEvs);
@@ -1901,9 +1904,8 @@ function sync(docs) {
 }
 const prog = (s) => {
   const since = s.sejak || "0000-00-00";
-  // kehadiran dari attCalc (sudah per unit dan tanpa hari libur) bila tersedia
-  const ses = typeof s.att === "number" ? null : A.filter((x) => String(x.id || "") >= since);
-  const att = !ses ? s.att / 100 : ses.length ? ses.filter((x) => x.ids && x.ids[s.id]).length / ses.length : 0;
+  // kehadiran & nilai sama-sama dihitung sejak sabuk sekarang (kehadiran dari attCalc: per unit, tanpa hari libur)
+  const att = (s.attB || 0) / 100;
   const r = [];
   E.filter((x) => !isParentCoachEvalDoc(x) && String(x.date || x.id || "") >= since && x.ev && x.ev[s.id]).forEach(
     (x) => getAllEvalScoresFromEntry(x.ev[s.id]).forEach((val) => r.push(val)),
@@ -2791,7 +2793,7 @@ V.dash = () => {
       )
       .sort((a, b) => (String(a.id || "") < String(b.id || "") ? -1 : 1))
       .slice(-8),
-    w = as.map((x) => (n ? Math.round((act.filter((s) => x.ids && x.ids[s.id]).length / n) * 100) : 0)),
+    w = as.map((x) => (n ? Math.round((act.filter((s) => hadirPada(s, x, uSel(curUnit), _sesi.get(String(x.id).slice(0, 10)))).length / n) * 100) : 0)),
     // lunas atau bulan ini libur (bebas iuran): tidak dihitung "belum lunas"
     paid = act.filter((s) => ((P.find((x) => x.id == ym) || {}).ids || {})[s.id] || noFee(s, ym)).length,
     rd = act.filter((s) => (s.siap || s.pct >= 70) && s.bi < 10),
@@ -3205,12 +3207,23 @@ const proLbl = (s, m, u) => {
 // (unit utama + unit tambahan), tidak termasuk hari libur unit itu, sebelum murid terdaftar, atau selama murid cuti.
 // Dulu pembaginya semua tanggal absensi semua unit, jadi kehadiran turun saat libur atau saat unit lain latihan.
 // m (opsional) = hanya tanggal di bulan "YYYY-MM". Hasil: Map id -> {h: hadir, n: jumlah sesi, pct}
-// o.all = semua murid klub (penentu sesi), o.jad = jadwal kelas, o.unit = hanya sesi unit itu (laporan per unit)
+// o.all = semua murid klub (penentu sesi), o.jad = jadwal kelas, o.unit = hanya sesi unit itu (laporan per unit),
+// o.dari(s) = hanya sesi sejak tanggal itu (progres sabuk: sejak sabuk sekarang)
 const unitKey = (u) => String(u || "").trim().toLowerCase();
 const unitKeys = (s) => [...new Set([s.unit || "Utama", ...(Array.isArray(s.unit2) ? s.unit2 : [])].map(unitKey).filter(Boolean))];
-// Unit yang benar-benar latihan di tiap tanggal: Map tanggal -> Set(unitKey). Absensi hanya menyimpan tanggal + murid, tanpa unit.
-// Murid satu unit = bukti pasti. Murid 2 unit tidak membuktikan keduanya (latihan di unit A bukan sesi unit B): bila tidak ada
-// murid satu unit dari unit-unitnya, dipakai jadwal hari itu (yang tidak libur), lalu unit utamanya. Sama dengan unitSesi di functions/api/_libur.js.
+// Isi centang hadir (attendance.ids[murid]): true, atau untuk murid 2 unit nama unit tempat ia latihan ("terazza" / "terazza|chevalier pik 2").
+// true pada murid 2 unit = centang lama / dari tampilan Semua unit: unitnya tidak tercatat, jadi diperkirakan lewat unitSesi.
+const attUnits = (v, units) => (typeof v === "string" ? v.split("|").map(unitKey).filter((u) => units.includes(u)) : []);
+// Di unit mana saja murid hadir pada tanggal itu. ses = unit yang latihan hari itu (unitSesi)
+const hadirDi = (v, units, ses) => {
+  if (!v) return [];
+  const ex = attUnits(v, units);
+  return ex.length ? ex : units.length === 1 ? units : units.filter((u) => ses && ses.has(u));
+};
+// Unit yang benar-benar latihan di tiap tanggal: Map tanggal -> Set(unitKey).
+// Bukti pasti: murid satu unit, atau centang yang mencatat unitnya. Centang lama murid 2 unit tidak membuktikan keduanya
+// (latihan di unit A bukan sesi unit B): bila tidak ada bukti pasti, dipakai jadwal hari itu (yang tidak libur), lalu unit utamanya.
+// Sama dengan unitSesi di functions/api/_libur.js.
 function unitSesi(all, att, um, jad) {
   const of = new Map((all || []).map((s) => [s.id, unitKeys(s)])),
     hari = new Map(),
@@ -3223,10 +3236,18 @@ function unitSesi(all, att, um, jad) {
   (att || []).forEach((x) => {
     if (!x || !x.ids || typeof x.ids !== "object") return;
     const d = String(x.id || "").slice(0, 10),
-      us = Object.keys(x.ids).filter((k) => x.ids[k] && of.has(k)).map((k) => of.get(k)),
-      pasti = new Set(us.filter((u) => u.length === 1).map((u) => u[0])),
-      ses = new Set([...(out.get(d) || []), ...pasti]),
-      wd = new Date(d + "T00:00:00Z").getUTCDay();
+      us = [],
+      pasti = new Set(),
+      ses = new Set(out.get(d) || []);
+    Object.keys(x.ids).forEach((k) => {
+      const u = of.get(k);
+      if (!x.ids[k] || !u) return;
+      const ex = u.length === 1 ? u : attUnits(x.ids[k], u);
+      if (ex.length) ex.forEach((e) => pasti.add(e));
+      else us.push(u);
+    });
+    const wd = new Date(d + "T00:00:00Z").getUTCDay();
+    pasti.forEach((u) => ses.add(u));
     us.forEach((u) => {
       if (u.some((k) => pasti.has(k))) return;
       const j = u.filter((k) => (hari.get(k) || new Set()).has(wd) && !liburOn(um, [k], d));
@@ -3240,6 +3261,8 @@ function attCalc(L, att, um, m, o = {}) {
   const uDates = new Map(),
     only = o.unit ? unitKey(o.unit) : "",
     unitsOf = new Map(L.map((s) => [s.id, unitKeys(s).filter((u) => !only || u === only)])),
+    // hadir pada catatan x; laporan satu unit: hanya bila hadirnya di unit itu
+    hadirX = (s, x) => !!x.ids[s.id] && (!only || hadirDi(x.ids[s.id], unitKeys(s), sesi.get(String(x.id).slice(0, 10))).includes(only)),
     sesi = unitSesi(o.all || L, att, um, o.jad);
   const liburD = new Map();
   (att || []).forEach((x) => {
@@ -3261,21 +3284,22 @@ function attCalc(L, att, um, m, o = {}) {
   L.forEach((s) => {
     // mulai latihan: isian Mulai latihan, tanggal didaftarkan, atau hadir pertama.
     // Bukan s.sejak: itu tanggal sabuk sekarang (berganti tiap naik sabuk).
-    const from = isYmd(s.masuk)
-        ? s.masuk
-        : isYmd(s.daftar)
-          ? s.daftar
-          : (att || []).reduce((f, x) => {
-              const d = String((x && x.id) || "").slice(0, 10);
-              return x && x.ids && x.ids[s.id] && (!f || d < f) ? d : f;
-            }, ""),
+    // Unit tambahan di laporan satu unit: sejak hadir pertama di unit itu (bisa ditambahkan jauh setelah murid mendaftar).
+    const awal = (cek) =>
+        (att || []).reduce((f, x) => {
+          const d = String((x && x.id) || "").slice(0, 10);
+          return x && x.ids && typeof x.ids === "object" && cek(x) && (!f || d < f) ? d : f;
+        }, ""),
+      reg = isYmd(s.masuk) ? s.masuk : isYmd(s.daftar) ? s.daftar : "",
+      from = (only && only !== unitKeys(s)[0] && awal((x) => hadirX(s, x))) || reg || awal((x) => x.ids[s.id]),
+      mulai = (o.dari && o.dari(s)) || "",
       cr = cutiRanges(s),
       cutiD = (d) => cr.some((r) => r.dari <= d && d <= r.sampai);
     const ses = new Map();
     (unitsOf.get(s.id) || []).forEach((u) =>
       (uDates.get(u) || new Map()).forEach((x, d) => {
-        if (ses.has(d)) return;
-        const hadir = !!x.ids[s.id];
+        if (ses.has(d) || d < mulai) return;
+        const hadir = hadirX(s, x);
         // hari yang murid hadir selalu dihitung; hari lain tidak dihitung bila libur / sebelum daftar / selama cuti
         if (!hadir && ((from && d < from) || cutiD(d) || isLib(u, d))) return;
         ses.set(d, hadir);
@@ -3290,6 +3314,28 @@ function attCalc(L, att, um, m, o = {}) {
 // ==ATTCALC-END==
 const SK_ALL = () => [...S, ...KS];
 // kehadiran dari data yang sedang dibuka; u = hanya sesi unit itu, kosong / "all" = semua unit murid
+const uSel = (u) => (u && u !== "all" ? unitKey(u) : "");
+// murid s hadir di catatan x pada unit u (u kosong = di unit mana pun)
+const hadirPada = (s, x, u, ses) => !!(x && x.ids && x.ids[s.id]) && (!u || hadirDi(x.ids[s.id], unitKeys(s), ses).includes(u));
+// sesi latihan di bulan m untuk tampilan unit u: tanggal yang unitnya benar-benar latihan (tanpa catatan kosong)
+const sesiBulan = (m, u) => {
+  const k = uSel(u),
+    ses = unitSesi(SK_ALL(), A, Um, J);
+  return A.filter((x) => {
+    const d = String((x && x.id) || "").slice(0, 10);
+    return x && x.ids && d.startsWith(m) && (k ? ses.get(d).has(k) : Object.values(x.ids).some(Boolean));
+  })
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+    .map((x) => ({ x, ses: ses.get(String(x.id).slice(0, 10)) }));
+};
+// isi centang baru untuk murid s di tampilan unit u. Murid 2 unit: unitnya ikut dicatat, centang di unit lain tetap.
+const centangBaru = (s, v, u, ses, now) => {
+  const units = s ? unitKeys(s) : [];
+  if (!u || units.length < 2 || !units.includes(u)) return now;
+  const di = hadirDi(v, units, ses).filter((x) => x !== u);
+  if (now) di.push(u);
+  return di.length ? units.filter((x) => di.includes(x)).join("|") : false;
+};
 const attOf = (L, m, u) => attCalc(L, A, Um, m, { all: SK_ALL(), jad: J, unit: u && u !== "all" ? u : "" });
 // ===== Ringkasan bulanan (khusus admin) =====
 const prevMonth = (m) => {
@@ -3523,12 +3569,21 @@ V.abs = () => {
   const uAll = unitS(),
     act = activeS(),
     r = A.find((x) => x.id == ad),
-    ids = (r && r.ids) || {},
-    c = act.filter((s) => ids[s.id]).length,
+    uk = uSel(curUnit),
+    sesHari = r ? unitSesi(SK_ALL(), [r], Um, J).get(ad) : null,
+    // di tampilan satu unit, centang = hadir di unit itu (murid 2 unit bisa saja hadir di unit satunya)
+    cek = (s) => hadirPada(s, r, uk, sesHari),
+    lain = (s) => {
+      const units = unitKeys(s);
+      if (!r || !r.ids[s.id] || units.length < 2) return "";
+      const di = hadirDi(r.ids[s.id], units, sesHari).filter((u) => u !== uk);
+      return di.length
+        ? ` <span class="pill">${T("hadir di", "present at")} ${unitsOf(s).filter((u) => di.includes(unitKey(u))).map(esc).join(" + ")}</span>`
+        : "";
+    },
+    c = act.filter(cek).length,
     cutiN = uAll.length - act.length;
-  const mSes = [...A]
-    .filter((x) => String(x.id || "").startsWith(ym))
-    .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")));
+  const mSes = sesiBulan(ym, curUnit);
   const totSes = mSes.length;
   // per murid: sesi unitnya sendiri bulan ini, tanpa hari libur (lihat attCalc)
   const mAtt = attOf(act, ym, curUnit),
@@ -3550,10 +3605,10 @@ V.abs = () => {
     })
     .join("");
   const sesChips = mSes
-    .map((x) => {
-      const cnt = act.filter((s) => x.ids && x.ids[s.id]).length;
+    .map(({ x, ses }) => {
+      const cnt = act.filter((s) => hadirPada(s, x, uk, ses)).length;
       const isCf = cfAtt === x.id;
-      return `<span class="ses-pill"><span>📅 ${String(x.id || "").slice(5)} (${cnt}/${act.length})</span><button type="button" data-a="delAtt" data-id="${x.id}" title="${T("Hapus sesi latihan ini", "Delete this training session")}">${isCf ? T("Yakin hapus?", "Confirm delete?") : "×"}</button>${isCf ? `<button type="button" data-a="batalDelAtt" style="color:var(--mu)">${T("Batal", "Cancel")}</button>` : ""}</span>`;
+      return `<span class="ses-pill"><span>📅 ${String(x.id || "").slice(5)} (${cnt}/${act.length})</span><button type="button" data-a="delAtt" data-id="${x.id}" title="${uk ? T("Hapus sesi latihan unit ini saja", "Delete this unit's session only") : T("Hapus sesi latihan ini (semua unit)", "Delete this training session (all units)")}">${isCf ? (uk ? T("Yakin hapus?", "Confirm delete?") : T("Hapus semua unit?", "Delete for all units?")) : "×"}</button>${isCf ? `<button type="button" data-a="batalDelAtt" style="color:var(--mu)">${T("Batal", "Cancel")}</button>` : ""}</span>`;
     })
     .join("");
   const repSec = `<div class="sec"><div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px;margin-bottom:14px"><div><h2>📊 ${T("Laporan Absensi Bulanan", "Monthly Attendance Report")} (${ym})</h2><span class="mu">${T("Total", "Total")} ${totSes} ${T("sesi tercatat · Rata-rata kehadiran", "sessions recorded · Average attendance")} ${avgAtt}%</span></div><div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><div><label>${T("Pilih Bulan", "Select Month")}</label><input id="ym" type="month" value="${ym}"></div><button class="btn ghost" data-a="copyAttRep">${T("Salin Ringkasan WA", "Copy WA Summary")}</button></div></div>${totSes ? `<div class="chips" style="margin-bottom:14px">${sesChips}</div>` : ""}<div class="tbl-wrap"><table class="att-tbl"><thead><tr><th>${T("Nama Murid", "Student Name")}</th><th class="c">${T("Hadir", "Present")}</th><th class="c">${T("Tidak Hadir", "Absent")}</th><th class="c">${T("Total Sesi", "Total Sessions")}</th><th class="c">${T("Persentase", "Percentage")}</th></tr></thead><tbody>${repRows}</tbody></table></div></div>`;
@@ -3569,7 +3624,7 @@ V.abs = () => {
           ? repSec
           : absLibur && absLiburOk !== ad
             ? `<div class="sec"><div class="note" role="note" style="margin:0">🏖️ <b>${esc(fmtTgl(ad))} ${T("libur latihan", "is a training break")}</b>${absLibur.judul ? " · " + esc(absLibur.judul) : ""}${absLibur.unit ? ` <span class="pill">${esc(absLibur.unit)}</span>` : ""}<br>${T("Tanggal libur tidak dihitung sebagai sesi, jadi kehadiran murid tidak turun. Tidak perlu absen atau mencutikan murid.", "Break days are not counted as sessions, so attendance does not drop. No need to take attendance or put students on leave.")}</div><p style="margin:12px 0 0;display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost" data-a="absLiburOk">${T("Tetap isi absensi (ada latihan)", "Take attendance anyway")}</button>${c ? `<span class="mu" style="align-self:center">${c} ${T("murid sudah tercatat hadir", "students already marked present")}</span>` : ""}</p></div>`
-            : `<div class="sec"><h2>${T("Hadir", "Present")} ${c} ${T("dari", "of")} ${act.length} ${T("murid aktif", "active students")} · ${esc(unitLabel())}${cutiN ? ` <span class="mu" style="font-size:15px">(${cutiN} ${T("cuti disembunyikan", "on leave hidden")})</span>` : ""}</h2>${renderFilterBox(act.length)}${act.map((s) => `<label class="row" data-srow="1" data-name="${esc(s._n.toLowerCase())}" data-kls="${esc(s.kls || "")}" data-bi="${s.bi}"><span><span class="dot" style="background:${s.c}"></span>${s.n} ${uTag(s)} <span class="mu">${s.b} · ${s.att}% total</span></span><input type="checkbox" data-ab="${s.id}" ${ids[s.id] ? "checked" : ""} style="width:24px;height:24px"></label>`).join("")}<div class="stickybar" aria-live="polite"><span>✅ ${T("Hadir", "Present")} <b>${c}</b> / ${act.length}</span><span class="sb-mu">${T("Tersimpan otomatis tiap centang", "Saved automatically on each tick")}</span></div></div>`)
+            : `<div class="sec"><h2>${T("Hadir", "Present")} ${c} ${T("dari", "of")} ${act.length} ${T("murid aktif", "active students")} · ${esc(unitLabel())}${cutiN ? ` <span class="mu" style="font-size:15px">(${cutiN} ${T("cuti disembunyikan", "on leave hidden")})</span>` : ""}</h2>${renderFilterBox(act.length)}${act.map((s) => `<label class="row" data-srow="1" data-name="${esc(s._n.toLowerCase())}" data-kls="${esc(s.kls || "")}" data-bi="${s.bi}"><span><span class="dot" style="background:${s.c}"></span>${s.n} ${uTag(s)} <span class="mu">${s.b} · ${s.att}% total</span>${lain(s)}</span><input type="checkbox" data-ab="${s.id}" ${cek(s) ? "checked" : ""} style="width:24px;height:24px"></label>`).join("")}<div class="stickybar" aria-live="polite"><span>✅ ${T("Hadir", "Present")} <b>${c}</b> / ${act.length}</span><span class="sb-mu">${T("Tersimpan otomatis tiap centang", "Saved automatically on each tick")}</span></div></div>`)
       : emp())
   );
 };
@@ -5166,9 +5221,7 @@ document.addEventListener("click", async (e) => {
   }
   if (a == "copyAttRep") {
     const act = activeS(),
-      mSes = [...A]
-        .filter((x) => String(x.id || "").startsWith(ym))
-        .sort((a, b) => String(a.id || "").localeCompare(String(b.id || "")));
+      mSes = sesiBulan(ym, curUnit);
     const tot = mSes.length,
       mAtt = attOf(act, ym, curUnit);
     const lines = act.map((s) => {
@@ -5529,9 +5582,32 @@ document.addEventListener("click", async (e) => {
         cfAtt = id;
         return draw();
       }
-      await C("attendance").doc(id).delete();
+      const r = A.find((x) => x.id === id),
+        uk = uSel(curUnit),
+        done = T("Sesi latihan ", "Training session ") + id + (uk ? " " + unitLabel() : "") + T(" dihapus", " deleted");
       cfAtt = null;
-      toast(T("Sesi latihan ", "Training session ") + id + T(" dihapus", " deleted"));
+      if (!r) return draw();
+      const old = { ...(r.ids || {}) };
+      if (!uk) {
+        const { id: _i, ...rest } = r;
+        await C("attendance").doc(id).delete();
+        undoToast(done, () => C("attendance").doc(id).set(rest));
+      } else {
+        // tampilan satu unit: hanya centang unit ini yang dihapus, absensi unit lain di tanggal yang sama tetap
+        const ses = unitSesi(SK_ALL(), [r], Um, J).get(String(id).slice(0, 10)),
+          diff = {};
+        SK_ALL().forEach((s) => {
+          if (hadirPada(s, r, uk, ses)) diff[s.id] = centangBaru(s, old[s.id], uk, ses, false);
+        });
+        const kirim = async (df) => {
+          await window.__mergeIds("attendance", id, { date: id }, df);
+          const z = A.find((x) => x.id === id);
+          if (z) z.ids = { ...(z.ids || {}), ...df };
+          draw();
+        };
+        await kirim(diff);
+        undoToast(done, () => kirim(Object.fromEntries(Object.keys(diff).map((k) => [k, old[k]]))));
+      }
     } else if (a == "seed") {
       for (const s of [
         ["Alya Putri", "Perempuan", "Ibu Rina", 9, 1, 88, [82, 60, 70, 85, 92]],
@@ -6352,8 +6428,10 @@ document.addEventListener("change", async (e) => {
   const key = att ? ad : ym;
   const colArr = att ? A : P;
   const r = colArr.find((x) => x.id == key);
-  const was = !!(r && r.ids && r.ids[id]),
-    now = t.checked;
+  const was = (r && r.ids && r.ids[id]) || false,
+    now = !att
+      ? t.checked
+      : centangBaru(stuById(id), was, uSel(curUnit), r ? unitSesi(SK_ALL(), [r], Um, J).get(key) : null, t.checked);
   const ids = { ...((r && r.ids) || {}), [id]: now };
   // nominal iuran per unit saat dicentang lunas (dibaca paidAmt): kenaikan tarif nanti tidak mengubah bulan ini
   const stSnapS = !att && now ? stuById(id) : null,
@@ -11773,7 +11851,7 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   toast(T("Menyiapkan Excel...", "Preparing Excel..."));
   try {
-    await loadPart("/js/excel.js?v=1");
+    await loadPart("/js/excel.js?v=2");
     await unduhExcel();
     toast(T("Excel diunduh", "Excel downloaded"));
   } catch (x) {
@@ -11786,7 +11864,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest('[data-a="cetakLap"]');
   if (!b) return;
   try {
-    await Promise.all([loadPart("/js/pdf.js?v=3"), loadPart("/js/cetak.js?v=6")]);
+    await Promise.all([loadPart("/js/pdf.js?v=3"), loadPart("/js/cetak.js?v=7")]);
     bukaCetak(b.dataset.id || "");
   } catch (x) {
     console.warn("cetak", x);
