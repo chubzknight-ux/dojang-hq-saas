@@ -97,14 +97,10 @@ function ctkData(list, months) {
     list.map((s) => {
       const mine = evs.filter((e) => e.ev[s.id]),
         inP = mine.filter((e) => months.includes(dt(e).slice(0, 7))),
-        old = [], // per aspek: tanggal nilai terakhir bila di periode ini belum dinilai, supaya nilai lama tidak tampak hilang
-        avg = SK_EVAL_FIELDS.map((f, i) => {
-          const v = inP.map((e) => readEvalFieldScore(e.ev[s.id], f)).filter((x) => x !== null);
-          if (v.length) return v.reduce((p, c) => p + c, 0) / v.length;
-          const last = mine.find((e) => readEvalFieldScore(e.ev[s.id], f) !== null);
-          if (!last) return null;
-          old[i] = dt(last);
-          return readEvalFieldScore(last.ev[s.id], f);
+        // satu angka per aspek: rata-rata semua penilaian sampai bulan laporan (bukan per sesi / per periode)
+        avg = SK_EVAL_FIELDS.map((f) => {
+          const v = mine.map((e) => readEvalFieldScore(e.ev[s.id], f)).filter((x) => x !== null);
+          return v.length ? v.reduce((p, c) => p + c, 0) / v.length : null;
         }),
         have = avg.filter((x) => x !== null),
         toNotes = (l) => l
@@ -120,7 +116,7 @@ function ctkData(list, months) {
           .filter((x) => x.t),
         nP = toNotes(inP),
         notes = nP.length ? nP : toNotes(mine).slice(0, 1);
-      return [s.id, { ...att.get(s.id), avg, old, all: have.length ? have.reduce((p, c) => p + c, 0) / have.length : null, notes }];
+      return [s.id, { ...att.get(s.id), avg, all: have.length ? have.reduce((p, c) => p + c, 0) / have.length : null, notes }];
     }),
   );
 }
@@ -162,13 +158,13 @@ function ctkPage(s, d, u, ms) {
 <div class="st"><div class="ln"><span>${T("Hadir latihan", "Sessions attended")}</span><b>${d.n ? `${d.h} ${T("dari", "of")} ${d.n}` : "–"}</b></div>${ctkMeter(pct, "#1d3fa6")}<div class="sub">${d.n ? pct + "%" : T("Belum ada sesi latihan di periode ini", "No training sessions in this period")}</div></div>
 ${max ? "" : `<div class="st"><div class="ln"><span>${T("Progres ke ", "Progress to ")}${esc(isEN() ? s.nx + " belt" : s.nx === "dan" ? "dan" : "sabuk " + s.nx)}</span><b>${s.pct}%</b></div>${ctkMeter(s.pct, "#c8102e")}<div class="sub">${s.siap ? "⭐ " + T("Siap mengikuti ujian kenaikan sabuk", "Ready for the belt test") : T("Posisi saat laporan dicetak", "As of the print date")}</div></div>`}
 ${svg ? `<div class="rd">${svg}<div class="sub">${T("Grafik kemampuan keseluruhan", "Overall skill chart")}</div></div>` : ""}</section>
-<section><h2>${T("Nilai latihan", "Training scores")}</h2>${
+<section><h2>${T("Nilai rata-rata", "Average scores")}</h2>${
     d.all === null
       ? `<p class="st">${T("Belum pernah dinilai.", "Not evaluated yet.")}</p>`
       : SK_EVAL_FIELDS.map((f, i) => {
           const v = d.avg[i];
-          return `<div class="st"><div class="ln"><span>${esc(isEN() ? f.en : f.id)}</span><b>${ctkNum(v)}${v === null ? "" : " / 5"}</b></div>${ctkMeter((v || 0) * 20, skStyle(f.skill, i)[0])}<div class="sub">${v === null ? T("Belum dinilai", "Not evaluated") : skRank(v * 20)}${d.old[i] ? " · " + T("nilai terakhir ", "last scored ") + esc(fmtTgl(d.old[i])) : ""}</div></div>`;
-        }).join("") + `<div class="st"><div class="ln"><b>${T("Rata-rata", "Average")}</b><b>${ctkNum(d.all)} / 5</b></div></div>`
+          return `<div class="st"><div class="ln"><span>${esc(isEN() ? f.en : f.id)}</span><b>${ctkNum(v)}${v === null ? "" : " / 5"}</b></div>${ctkMeter((v || 0) * 20, skStyle(f.skill, i)[0])}<div class="sub">${v === null ? T("Belum dinilai", "Not evaluated") : skRank(v * 20)}</div></div>`;
+        }).join("") + `<div class="st"><div class="ln"><b>${T("Rata-rata keseluruhan", "Overall average")}</b><b>${ctkNum(d.all)} / 5</b></div><div class="sub">${T("Dari semua penilaian sampai ", "From all evaluations up to ")}${esc(fmtBulan(ms[ms.length - 1]))}</div></div>`
   }</section></div>
 <section class="nt"><h2>${T("Catatan pelatih", "Coach's notes")}</h2>${
     notes.length
@@ -183,12 +179,10 @@ function ctkRekap(list, data, u, ms) {
 <table class="rk"><colgroup>${[4, 21, 9, 8.5, 8.8, 8.8, 8.8, 8.8, 8.8, 7, 6.5].map((w) => `<col style="width:${w}%">`).join("")}</colgroup><thead><tr><th>${T("No", "#")}</th><th>${T("Nama", "Name")}</th><th>${T("Sabuk", "Belt")}</th><th>${T("Hadir", "Attended")}</th>${SK_EVAL_FIELDS.map((f) => `<th>${esc(isEN() ? f.shortEn : f.shortId)}</th>`).join("")}<th>${T("Rata-rata", "Average")}</th><th>${T("Prog. sabuk", "Belt prog.")}</th></tr></thead><tbody>${list
     .map((s, i) => {
       const d = data.get(s.id);
-      return `<tr><td>${i + 1}</td><td>${esc(s._n)}${s.kls ? `<div class="sub">${esc(s.kls)}</div>` : ""}</td><td>${esc(getBL()[s.bi][0])}</td><td>${d.n ? d.h + "/" + d.n : "–"}</td>${d.avg.map((v, i) => `<td>${ctkNum(v)}${d.old[i] ? "*" : ""}</td>`).join("")}<td><b>${ctkNum(d.all)}</b></td><td>${s.bi >= 10 ? "–" : s.pct + "%"}</td></tr>`;
+      return `<tr><td>${i + 1}</td><td>${esc(s._n)}${s.kls ? `<div class="sub">${esc(s.kls)}</div>` : ""}</td><td>${esc(getBL()[s.bi][0])}</td><td>${d.n ? d.h + "/" + d.n : "–"}</td>${d.avg.map((v) => `<td>${ctkNum(v)}</td>`).join("")}<td><b>${ctkNum(d.all)}</b></td><td>${s.bi >= 10 ? "–" : s.pct + "%"}</td></tr>`;
     })
     .join("")}</tbody></table>${
-    list.some((s) => data.get(s.id).old.some(Boolean))
-      ? `<p class="sub fn">${T("* Nilai terakhir sebelum periode ini, karena aspek tersebut belum dinilai lagi di periode ini.", "* Last score before this period, because that aspect has not been scored again in this period.")}</p>`
-      : ""
+    `<p class="sub fn">${T("Nilai = rata-rata semua penilaian sampai ", "Scores = average of all evaluations up to ")}${esc(fmtBulan(ms[ms.length - 1]))}${T(", skala 1–5. Hadir dihitung untuk periode di atas.", ", scale 1–5. Attendance covers the period above.")}</p>`
   }</article>`;
 }
 
