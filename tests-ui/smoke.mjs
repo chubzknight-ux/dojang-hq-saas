@@ -138,6 +138,24 @@ await page.evaluate(() => { curUnit = "Terazza"; cur = "dat"; draw(); });
   r.forEach((x) => bad(where, x));
 }
 
+// ---- cetak laporan murid per unit: jumlah halaman benar, kepala memakai nama unit, tanpa iuran, layar kembali seperti semula ----
+where = "cetak laporan";
+await page.evaluate(() => { curUnit = "all"; cur = "lap"; selId = "adik"; draw(); window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
+await page.click('[data-a="cetakLap"]');
+await page.waitForSelector("#cetak .pg", { timeout: 10000 }).catch(() => bad(where, "layar cetak tidak terbuka"));
+for (const u of await page.evaluate(() => ctkUnits())) for (const n of ["1", "12"]) {
+  await page.selectOption("#ckUnit", u);
+  await page.selectOption("#ckN", n);
+  const r = await page.evaluate((u) => ({ pg: document.querySelectorAll("#cetak .pg").length, want: S.filter((s) => inU(s, u) && !s.cuti).length, hd: [...document.querySelectorAll("#cetak .hd h1")].every((h) => h.textContent === u), t: document.querySelector("#cetak .ck-pages").innerText }), u);
+  if (r.pg !== (r.want ? r.want + 1 : 0)) bad(where, `unit ${u}: ${r.pg} halaman untuk ${r.want} murid`);
+  if (!r.hd) bad(where, "kepala laporan bukan nama unit " + u);
+  if (BROKEN.test(r.t) || /Rp\s?\d|iuran/i.test(r.t)) bad(where, "teks rusak / iuran ikut tercetak di unit " + u);
+}
+await page.click('[data-ck="print"]');
+if (!(await page.evaluate(() => window.__printed === 1))) bad(where, "tombol cetak tidak jalan");
+await page.click('[data-ck="close"]');
+if (await page.locator("#cetak, #cetakCss").count()) bad(where, "layar cetak tidak tertutup");
+
 // ---- portal orang tua & halaman publik ----
 const token = await page.evaluate(() => localStorage.getItem("dojang_atok"));
 for (const url of ["/?portal=dua", "/?portal=adik", "/?portal=baru", "/?portal=cuti", "/?portal=kel", "/?portal=nol", "/?portal=tanpa", "/champion?id=dua", "/jurus?coba=1", "/beranda", "/?club=garuda", "/?pelatih=1"]) {
