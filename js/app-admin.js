@@ -11749,7 +11749,7 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("click", async (e) => {
   if (!e.target.closest('[data-a="cetakLap"]')) return;
   try {
-    await loadPart("/js/cetak.js?v=2");
+    await loadPart("/js/cetak.js?v=3");
     bukaCetak(selId);
   } catch (x) {
     console.warn("cetak", x);
