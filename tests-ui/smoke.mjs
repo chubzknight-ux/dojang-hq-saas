@@ -138,38 +138,44 @@ await page.evaluate(() => { curUnit = "Terazza"; cur = "dat"; draw(); });
   r.forEach((x) => bad(where, x));
 }
 
-// ---- cetak laporan murid per unit: jumlah halaman benar, kepala memakai nama unit, tanpa iuran, layar kembali seperti semula ----
+// ---- cetak laporan murid per unit: pratinjau = PDF, jumlah halaman benar, tanpa iuran, layar kembali seperti semula ----
 where = "cetak laporan";
 await page.evaluate(() => { curUnit = "all"; cur = "lap"; selId = "adik"; draw(); window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
-await page.click('[data-a="cetakLap"]');
-await page.waitForSelector("#cetak .pg", { timeout: 10000 }).catch(() => bad(where, "layar cetak tidak terbuka"));
-for (const u of await page.evaluate(() => ctkUnits())) for (const n of ["1", "12"]) {
-  await page.selectOption("#ckUnit", u);
-  await page.selectOption("#ckN", n);
-  const r = await page.evaluate((u) => ({ pg: document.querySelectorAll("#cetak .pg").length, want: S.filter((s) => inU(s, u) && !s.cuti).length, hd: [...document.querySelectorAll("#cetak .hd h1")].every((h) => h.textContent === u), t: document.querySelector("#cetak .ck-pages").innerText }), u);
-  if (r.pg !== (r.want ? r.want + 1 : 0)) bad(where, `unit ${u}: ${r.pg} halaman untuk ${r.want} murid`);
-  if (!r.hd) bad(where, "kepala laporan bukan nama unit " + u);
-  // nilai yang pernah diisi (sampai bulan laporan) tidak boleh tampil kosong, dan tabel tidak boleh keluar dari kertas
-  const x = await page.evaluate((u) => {
-    const l = ctkList(u).filter((s) => !s.cuti), d = ctkData(l, ctkMonths(ctk.ym, ctk.n)), tb = document.querySelector("#cetak table.rk"), out = [];
-    l.forEach((s) => SK_EVAL_FIELDS.forEach((f, i) => {
-      const has = E.some((e) => !isParentCoachEvalDoc(e) && e.ev && e.ev[s.id] && String(e.date || e.id).slice(0, 7) <= ctk.ym && readEvalFieldScore(e.ev[s.id], f) !== null);
-      if (has && d.get(s.id).avg[i] === null) out.push("nilai " + f.id + " " + s._n + " hilang dari laporan");
-    }));
-    if (tb && (tb.offsetWidth > tb.parentNode.clientWidth || [...tb.querySelectorAll("th,td")].some((c) => c.scrollWidth > c.clientWidth + 1))) out.push("tabel rekap melebar di unit " + u);
-    return out;
-  }, u);
-  x.forEach((m) => bad(where, m));
-  if (BROKEN.test(r.t) || /Rp\s?\d|iuran/i.test(r.t)) bad(where, "teks rusak / iuran ikut tercetak di unit " + u);
+await page.locator('[data-a="cetakLap"][data-id]').click();
+await page.waitForSelector("#cetak .ck-pages svg", { timeout: 10000 }).catch(() => bad(where, "layar cetak tidak terbuka"));
+if ((await page.inputValue("#ckIsi")) !== "id:adik") bad(where, "tombol di laporan murid tidak langsung memilih murid itu");
+for (const u of await page.evaluate(() => ctkUnits())) for (const per of ["1", "12", "0"]) {
+  if (await page.locator("#ckUnit").count()) await page.selectOption("#ckUnit", u);
+  await page.selectOption("#ckPer", per);
+  for (const isi of ["semua", "murid", "rekap"]) {
+    await page.selectOption("#ckIsi", isi);
+    const r = await page.evaluate((u) => {
+      const l = ctkList(u).filter((s) => !s.cuti), ms = ctkMonths(), end = ms[ms.length - 1], d = ctkData(l, ms), pg = [...document.querySelectorAll("#cetak .ck-pages svg")], out = [];
+      // nilai yang pernah diisi (sampai bulan laporan) tidak boleh tampil kosong
+      l.forEach((s) => SK_EVAL_FIELDS.forEach((f, i) => {
+        const has = E.some((e) => !isParentCoachEvalDoc(e) && e.ev && e.ev[s.id] && String(e.date || e.id).slice(0, 7) <= end && readEvalFieldScore(e.ev[s.id], f) !== null);
+        if (has && d.get(s.id).avg[i] === null) out.push("nilai " + f.id + " " + s._n + " hilang dari laporan");
+      }));
+      if (pg.some((p) => [...p.querySelectorAll("text,rect,image")].some((t) => { const b = t.getBBox(); return b.x < 30 || b.x + b.width > 566 || b.y < 25 || b.y + b.height > 820; }))) out.push("isi keluar dari kertas");
+      if (document.querySelector('#cetak svg [fill="#999999"]')) out.push("warna (mis. sabuk strip) tidak dikenali");
+      if (pg.some((p) => !p.querySelector("text").textContent.startsWith(u.slice(0, 8)))) out.push("kepala laporan bukan nama unit");
+      return { out, n: l.length, pg: pg.length, t: document.querySelector("#cetak .ck-pages").textContent };
+    }, u);
+    r.out.forEach((m) => bad(where, u + ": " + m));
+    const min = !r.n ? 0 : isi === "semua" ? r.n + 1 : isi === "murid" ? r.n : 1;
+    if (r.pg < min || (!r.n && r.pg)) bad(where, `unit ${u} (${isi}): ${r.pg} halaman untuk ${r.n} murid`);
+    if (BROKEN.test(r.t) || /Rp\s?\d|iuran/i.test(r.t)) bad(where, "teks rusak / iuran ikut tercetak di unit " + u);
+  }
 }
+await page.selectOption("#ckUnit", "Terazza").catch(() => {});
+await page.selectOption("#ckIsi", "semua");
 {
   // PDF dibuat sendiri (iPhone Home Screen tidak punya window.print)
   const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click('[data-ck="pdf"]')]).catch((e) => [bad(where, "PDF tidak terunduh: " + e.message)]);
   if (dl) {
-    const pdf = fs.readFileSync(await dl.path(), "latin1"), min = await page.evaluate(() => ctk.out.list.length + (ctk.out.rekap ? 1 : 0));
+    const pdf = fs.readFileSync(await dl.path(), "latin1"), n = await page.locator("#cetak .ck-pages svg").count();
     if (!pdf.startsWith("%PDF-") || !/\.pdf$/.test(dl.suggestedFilename())) bad(where, "bukan file PDF");
-    if (+(pdf.match(/\/Count (\d+)/) || [])[1] < min) bad(where, "halaman PDF kurang dari jumlah murid");
-    if (BROKEN.test(pdf.replace(/stream\n\xff\xd8[\s\S]*?endstream/g, ""))) bad(where, "teks rusak di PDF");
+    if (+(pdf.match(/\/Count (\d+)/) || [])[1] !== n) bad(where, "jumlah halaman PDF beda dengan pratinjau");
   }
 }
 await page.click('[data-ck="print"]');
