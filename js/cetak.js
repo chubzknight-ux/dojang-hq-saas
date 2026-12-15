@@ -4,7 +4,7 @@
 let ctk = null; // pilihan di layar cetak: { unit, sid: "" = semua murid unit, ym: bulan terakhir, n: jumlah bulan, rekap }
 
 const CTK_CSS = `
-#cetak{position:fixed;inset:0;z-index:2147483600;overflow:auto;-webkit-overflow-scrolling:touch;background:#e7eaf3;color:#14182b;color-scheme:light;--ln:#dcdfe8}
+#cetak{position:fixed;inset:0;z-index:2147483600;overflow:auto;-webkit-overflow-scrolling:touch;background:#e7eaf3;color:#14182b;color-scheme:light;--ln:#dcdfe8;-webkit-text-size-adjust:none;text-size-adjust:none}
 #cetak *{box-sizing:border-box;animation:none!important;transition:none!important}
 #cetak .ck-bar{position:sticky;top:0;left:0;z-index:2;background:#fff;border-bottom:1px solid #dcdfe8;padding:calc(12px + env(safe-area-inset-top,0px)) 16px 12px}
 #cetak .ck-in{max-width:980px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
@@ -16,7 +16,8 @@ const CTK_CSS = `
 #cetak .ck-act span{font-size:13px;color:#4a5068}
 #cetak .ck-act button{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid #1d3fa6;background:#1d3fa6;color:#fff;font-size:15px;font-weight:700;cursor:pointer}
 #cetak .ck-act button.gh{background:#fff;color:#1d3fa6}
-#cetak .ck-pages{padding:16px 12px 40px}
+#cetak .ck-pages{overflow:hidden;margin:0 auto}
+#cetak .ck-sc{width:818px;padding:16px 12px 40px;transform-origin:0 0}
 #cetak .pg{background:#fff;color:#14182b;font-size:11pt;line-height:1.45;text-align:left}
 #cetak .pg h1,#cetak .pg h2,#cetak .pg p{margin:0;color:#14182b}
 #cetak .hd{display:flex;align-items:center;gap:14px;padding-bottom:10px;border-bottom:2.5pt solid #13247c}
@@ -46,9 +47,10 @@ const CTK_CSS = `
 #cetak .sg{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:34px;break-inside:avoid;text-align:center}
 #cetak .sg div{padding-top:80px;border-bottom:1px solid #14182b;position:relative}
 #cetak .sg div span{position:absolute;top:0;left:0;right:0}
-#cetak table.rk{width:calc(100% - 2px);margin-left:1px;border-collapse:collapse;margin-top:14px;font-size:9.5pt}
-#cetak .rk th,#cetak .rk td{border:1px solid #c9cede;padding:5px 6px;text-align:center;vertical-align:middle;position:static;background:none;color:#14182b;white-space:normal}
-#cetak .rk th{font-weight:700;font-size:8.5pt;border-bottom:1.5pt solid #13247c}
+#cetak table.rk{width:calc(100% - 2px);margin-left:1px;table-layout:fixed;border-collapse:collapse;margin-top:14px;font-size:9.5pt}
+#cetak .pg .fn{margin-top:8px}
+#cetak .rk th,#cetak .rk td{border:1px solid #c9cede;padding:5px 3px;overflow-wrap:anywhere;text-align:center;vertical-align:middle;position:static;background:none;color:#14182b;white-space:normal}
+#cetak .rk th{font-weight:700;font-size:7.5pt;letter-spacing:0;text-transform:none;border-bottom:1.5pt solid #13247c}
 #cetak .rk th:nth-child(2),#cetak .rk td:nth-child(2),#cetak .rk th:nth-child(3),#cetak .rk td:nth-child(3){text-align:left}
 #cetak .rk tr{break-inside:avoid}
 #cetak .rk thead{display:table-header-group}
@@ -60,7 +62,8 @@ html,body{background:#fff!important;margin:0!important;padding:0!important;heigh
 body>*:not(#cetak){display:none!important}
 #cetak{position:static;overflow:visible;background:#fff}
 #cetak .ck-bar{display:none}
-#cetak .ck-pages{padding:0;zoom:1!important}
+#cetak .ck-pages{width:auto!important;height:auto!important;overflow:visible}
+#cetak .ck-sc{width:auto;padding:0;transform:none!important}
 #cetak .pg{break-after:page}
 #cetak .pg:last-child{break-after:auto}
 #cetak,#cetak *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -88,16 +91,23 @@ function ctkData(list, months) {
     });
   });
   const dt = (e) => String(e.date || e.id || "").slice(0, 10),
-    evs = E.filter((e) => !isParentCoachEvalDoc(e) && e.ev && months.includes(dt(e).slice(0, 7))).sort((a, b) => dt(b).localeCompare(dt(a)));
+    end = months[months.length - 1],
+    evs = E.filter((e) => !isParentCoachEvalDoc(e) && e.ev && dt(e).slice(0, 7) <= end).sort((a, b) => dt(b).localeCompare(dt(a)));
   return new Map(
     list.map((s) => {
       const mine = evs.filter((e) => e.ev[s.id]),
-        avg = SK_EVAL_FIELDS.map((f) => {
-          const v = mine.map((e) => readEvalFieldScore(e.ev[s.id], f)).filter((x) => x !== null);
-          return v.length ? v.reduce((p, c) => p + c, 0) / v.length : null;
+        inP = mine.filter((e) => months.includes(dt(e).slice(0, 7))),
+        old = [], // per aspek: tanggal nilai terakhir bila di periode ini belum dinilai, supaya nilai lama tidak tampak hilang
+        avg = SK_EVAL_FIELDS.map((f, i) => {
+          const v = inP.map((e) => readEvalFieldScore(e.ev[s.id], f)).filter((x) => x !== null);
+          if (v.length) return v.reduce((p, c) => p + c, 0) / v.length;
+          const last = mine.find((e) => readEvalFieldScore(e.ev[s.id], f) !== null);
+          if (!last) return null;
+          old[i] = dt(last);
+          return readEvalFieldScore(last.ev[s.id], f);
         }),
         have = avg.filter((x) => x !== null),
-        notes = mine
+        toNotes = (l) => l
           .map((e) => {
             const v = e.ev[s.id];
             let t = String(v.n || "");
@@ -107,8 +117,10 @@ function ctkData(list, months) {
             }
             return { d: dt(e), c: e.coach || "", t: t.replace(/\*\*/g, "").trim() };
           })
-          .filter((x) => x.t);
-      return [s.id, { ...att.get(s.id), avg, all: have.length ? have.reduce((p, c) => p + c, 0) / have.length : null, notes }];
+          .filter((x) => x.t),
+        nP = toNotes(inP),
+        notes = nP.length ? nP : toNotes(mine).slice(0, 1);
+      return [s.id, { ...att.get(s.id), avg, old, all: have.length ? have.reduce((p, c) => p + c, 0) / have.length : null, notes }];
     }),
   );
 }
@@ -152,10 +164,10 @@ ${max ? "" : `<div class="st"><div class="ln"><span>${T("Progres ke ", "Progress
 ${svg ? `<div class="rd">${svg}<div class="sub">${T("Grafik kemampuan keseluruhan", "Overall skill chart")}</div></div>` : ""}</section>
 <section><h2>${T("Nilai latihan", "Training scores")}</h2>${
     d.all === null
-      ? `<p class="st">${T("Belum ada penilaian di periode ini.", "No evaluations in this period yet.")}</p>`
+      ? `<p class="st">${T("Belum pernah dinilai.", "Not evaluated yet.")}</p>`
       : SK_EVAL_FIELDS.map((f, i) => {
           const v = d.avg[i];
-          return `<div class="st"><div class="ln"><span>${esc(isEN() ? f.en : f.id)}</span><b>${ctkNum(v)}${v === null ? "" : " / 5"}</b></div>${ctkMeter((v || 0) * 20, skStyle(f.skill, i)[0])}<div class="sub">${v === null ? T("Belum dinilai", "Not evaluated") : skRank(v * 20)}</div></div>`;
+          return `<div class="st"><div class="ln"><span>${esc(isEN() ? f.en : f.id)}</span><b>${ctkNum(v)}${v === null ? "" : " / 5"}</b></div>${ctkMeter((v || 0) * 20, skStyle(f.skill, i)[0])}<div class="sub">${v === null ? T("Belum dinilai", "Not evaluated") : skRank(v * 20)}${d.old[i] ? " · " + T("nilai terakhir ", "last scored ") + esc(fmtTgl(d.old[i])) : ""}</div></div>`;
         }).join("") + `<div class="st"><div class="ln"><b>${T("Rata-rata", "Average")}</b><b>${ctkNum(d.all)} / 5</b></div></div>`
   }</section></div>
 <section class="nt"><h2>${T("Catatan pelatih", "Coach's notes")}</h2>${
@@ -168,12 +180,16 @@ ${svg ? `<div class="rd">${svg}<div class="sub">${T("Grafik kemampuan keseluruha
 
 function ctkRekap(list, data, u, ms) {
   return `<article class="pg">${ctkHead(u, T("Rekap Laporan Murid", "Student Report Summary") + " · " + list.length + " " + T("murid", "students"), ms)}
-<table class="rk"><thead><tr><th>${T("No", "#")}</th><th>${T("Nama", "Name")}</th><th>${T("Sabuk", "Belt")}</th><th>${T("Hadir", "Attended")}</th>${SK_EVAL_FIELDS.map((f) => `<th>${esc(isEN() ? f.shortEn : f.shortId)}</th>`).join("")}<th>${T("Rata-rata", "Average")}</th><th>${T("Progres sabuk", "Belt progress")}</th></tr></thead><tbody>${list
+<table class="rk"><colgroup>${[4, 21, 9, 8.5, 8.8, 8.8, 8.8, 8.8, 8.8, 7, 6.5].map((w) => `<col style="width:${w}%">`).join("")}</colgroup><thead><tr><th>${T("No", "#")}</th><th>${T("Nama", "Name")}</th><th>${T("Sabuk", "Belt")}</th><th>${T("Hadir", "Attended")}</th>${SK_EVAL_FIELDS.map((f) => `<th>${esc(isEN() ? f.shortEn : f.shortId)}</th>`).join("")}<th>${T("Rata-rata", "Average")}</th><th>${T("Prog. sabuk", "Belt prog.")}</th></tr></thead><tbody>${list
     .map((s, i) => {
       const d = data.get(s.id);
-      return `<tr><td>${i + 1}</td><td>${esc(s._n)}${s.kls ? ` (${esc(s.kls)})` : ""}</td><td>${esc(getBL()[s.bi][0])}</td><td>${d.n ? d.h + "/" + d.n : "–"}</td>${d.avg.map((v) => `<td>${ctkNum(v)}</td>`).join("")}<td><b>${ctkNum(d.all)}</b></td><td>${s.bi >= 10 ? "–" : s.pct + "%"}</td></tr>`;
+      return `<tr><td>${i + 1}</td><td>${esc(s._n)}${s.kls ? `<div class="sub">${esc(s.kls)}</div>` : ""}</td><td>${esc(getBL()[s.bi][0])}</td><td>${d.n ? d.h + "/" + d.n : "–"}</td>${d.avg.map((v, i) => `<td>${ctkNum(v)}${d.old[i] ? "*" : ""}</td>`).join("")}<td><b>${ctkNum(d.all)}</b></td><td>${s.bi >= 10 ? "–" : s.pct + "%"}</td></tr>`;
     })
-    .join("")}</tbody></table></article>`;
+    .join("")}</tbody></table>${
+    list.some((s) => data.get(s.id).old.some(Boolean))
+      ? `<p class="sub fn">${T("* Nilai terakhir sebelum periode ini, karena aspek tersebut belum dinilai lagi di periode ini.", "* Last score before this period, because that aspect has not been scored again in this period.")}</p>`
+      : ""
+  }</article>`;
 }
 
 function ctkRender() {
@@ -196,7 +212,7 @@ function ctkRender() {
 <div><label for="ckYm">${T("Sampai bulan", "Up to month")}</label><input id="ckYm" type="month" value="${esc(ctk.ym)}" max="${ymd().slice(0, 7)}"></div>
 ${ctk.sid ? "" : `<label class="ck-rk"><input id="ckRk" type="checkbox"${ctk.rekap ? " checked" : ""}>${T("Sertakan rekap unit", "Include unit summary")}</label>`}</div>
 <div class="ck-act"><button type="button" data-ck="print"${list.length ? "" : " disabled"}>${T("Cetak / simpan PDF", "Print / save PDF")}</button><button type="button" class="gh" data-ck="close">${T("Tutup", "Close")}</button><span>${list.length} ${T("murid", list.length === 1 ? "student" : "students")}${skip ? ", " + skip + T(" murid cuti dilewati", " on leave skipped") : ""}</span></div>`;
-  box.querySelector(".ck-pages").innerHTML = list.length
+  box.querySelector(".ck-sc").innerHTML = list.length
     ? (ctk.rekap && !ctk.sid ? ctkRekap(list, data, ctk.unit, ms) : "") + list.map((s) => ctkPage(s, data.get(s.id), ctk.unit, ms)).join("")
     : `<p style="text-align:center">${T("Tidak ada murid aktif di unit ini.", "No active students in this unit.")}</p>`;
   // judul halaman menjadi nama file saat disimpan sebagai PDF
@@ -204,8 +220,12 @@ ${ctk.sid ? "" : `<label class="ck-rk"><input id="ckRk" type="checkbox"${ctk.rek
   ctkFit();
 }
 function ctkFit() {
-  const p = document.querySelector("#cetak .ck-pages");
-  if (p) p.style.zoom = Math.min(1, document.documentElement.clientWidth / 818);
+  const sc = document.querySelector("#cetak .ck-sc");
+  if (!sc) return;
+  const k = Math.min(1, document.documentElement.clientWidth / 818);
+  sc.style.transform = k < 1 ? `scale(${k})` : "none";
+  sc.parentNode.style.width = Math.floor(818 * k) + "px";
+  sc.parentNode.style.height = Math.ceil(sc.offsetHeight * k) + "px";
 }
 function ctkClose() {
   const box = document.getElementById("cetak");
@@ -223,7 +243,7 @@ function bukaCetak(sid) {
     s = S.find((x) => x.id === sid);
   if (!units.length) return toast(T("Belum ada murid.", "No students yet."));
   const now = ymd().slice(0, 7);
-  ctk = { unit: units.find((u) => curUnit !== "all" && slug(u) === slug(curUnit)) || units.find((u) => s && slug(u) === slug(s.unit)) || units[0], sid: "", ym: ym > now ? now : ym, n: 1, rekap: true, title: document.title };
+  ctk = { unit: units.find((u) => curUnit !== "all" && slug(u) === slug(curUnit)) || units.find((u) => s && slug(u) === slug(s.unit)) || units[0], sid: "", ym: ym > now ? now : ym, n: 3, rekap: true, title: document.title };
   const st = document.createElement("style");
   st.id = "cetakCss"; // hanya terpasang selama layar cetak terbuka, supaya cetak biasa dari layar lain tidak terpengaruh
   st.textContent = CTK_CSS;
@@ -233,10 +253,11 @@ function bukaCetak(sid) {
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-modal", "true");
   box.setAttribute("aria-label", T("Cetak laporan murid", "Print student reports"));
-  box.innerHTML = '<div class="ck-bar"></div><div class="ck-pages"></div>';
+  box.innerHTML = '<div class="ck-bar"></div><div class="ck-pages"><div class="ck-sc"></div></div>';
   document.body.appendChild(box);
   ctkRender();
   box.querySelector("#ckUnit").focus();
+  if (document.fonts) document.fonts.ready.then(ctkFit); // tinggi halaman berubah setelah huruf termuat
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-ck]");
     if (!b) return;
