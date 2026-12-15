@@ -149,6 +149,17 @@ for (const u of await page.evaluate(() => ctkUnits())) for (const n of ["1", "12
   const r = await page.evaluate((u) => ({ pg: document.querySelectorAll("#cetak .pg").length, want: S.filter((s) => inU(s, u) && !s.cuti).length, hd: [...document.querySelectorAll("#cetak .hd h1")].every((h) => h.textContent === u), t: document.querySelector("#cetak .ck-pages").innerText }), u);
   if (r.pg !== (r.want ? r.want + 1 : 0)) bad(where, `unit ${u}: ${r.pg} halaman untuk ${r.want} murid`);
   if (!r.hd) bad(where, "kepala laporan bukan nama unit " + u);
+  // nilai yang pernah diisi (sampai bulan laporan) tidak boleh tampil kosong, dan tabel tidak boleh keluar dari kertas
+  const x = await page.evaluate((u) => {
+    const l = ctkList(u).filter((s) => !s.cuti), d = ctkData(l, ctkMonths(ctk.ym, ctk.n)), tb = document.querySelector("#cetak table.rk"), out = [];
+    l.forEach((s) => SK_EVAL_FIELDS.forEach((f, i) => {
+      const has = E.some((e) => !isParentCoachEvalDoc(e) && e.ev && e.ev[s.id] && String(e.date || e.id).slice(0, 7) <= ctk.ym && readEvalFieldScore(e.ev[s.id], f) !== null);
+      if (has && d.get(s.id).avg[i] === null) out.push("nilai " + f.id + " " + s._n + " hilang dari laporan");
+    }));
+    if (tb && (tb.offsetWidth > tb.parentNode.clientWidth || [...tb.querySelectorAll("th,td")].some((c) => c.scrollWidth > c.clientWidth + 1))) out.push("tabel rekap melebar di unit " + u);
+    return out;
+  }, u);
+  x.forEach((m) => bad(where, m));
   if (BROKEN.test(r.t) || /Rp\s?\d|iuran/i.test(r.t)) bad(where, "teks rusak / iuran ikut tercetak di unit " + u);
 }
 await page.click('[data-ck="print"]');
