@@ -1,5 +1,6 @@
 import { J, clubRows, authenticate, getDoc } from "./_auth.js";
-import { clubInfo, hitLimit, ageOf, wibToday } from "./staff.js";
+import { clubInfo, hitLimit, ageOf } from "./staff.js";
+import { wibToday, signToken, readToken } from "./_util.js";
 import { liburOf, bebasIuran, attSessions, unitsOf, iuranBulan, iuranMode, feeParts } from "./_libur.js";
 
 // ===== Pengaman Portal Orang Tua =====
@@ -8,26 +9,14 @@ import { liburOf, bebasIuran, attSessions, unitsOf, iuranBulan, iuranMode, feePa
 // Tanpa token yang sah server tidak mengirim data apa pun dan tidak memberi tahu apakah ID murid itu ada.
 // Hierarki: Super Admin dan Admin klub (login admin) boleh membuka portal tanpa nama anak, tetapi Admin klub hanya untuk muridnya sendiri.
 const TOKEN_DAYS = 180;
-const enc = new TextEncoder();
-const b64u = u8 => { let s = ""; u8.forEach(b => s += String.fromCharCode(b)); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
-const fromB64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), c => c.charCodeAt(0));
-const hmacKey = env => crypto.subtle.importKey("raw", enc.encode("dojang-portal-v1|" + String(env.TOKEN_SECRET || "")), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-async function makeToken(env, ids, clubId) {
-  const payload = b64u(enc.encode(JSON.stringify({ ids, c: clubId, exp: Date.now() + TOKEN_DAYS * 864e5 })));
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(payload)));
-  return payload + "." + b64u(sig);
-}
+const portalKey = env => "dojang-portal-v1|" + String(env.TOKEN_SECRET || "");
+const makeToken = (env, ids, clubId) => signToken(portalKey(env), { ids, c: clubId, exp: Date.now() + TOKEN_DAYS * 864e5 });
 // Isi token yang sah: { ids: id murid (huruf kecil), club: kode klub }, atau null bila token tidak sah
 export async function tokenData(env, tok) {
-  const i = String(tok || "").indexOf(".");
-  if (i < 1 || !env.TOKEN_SECRET) return null;
-  try {
-    const payload = tok.slice(0, i);
-    if (!(await crypto.subtle.verify("HMAC", await hmacKey(env), fromB64u(tok.slice(i + 1)), enc.encode(payload)))) return null;
-    const p = JSON.parse(new TextDecoder().decode(fromB64u(payload)));
-    if (!p.exp || p.exp < Date.now() || !Array.isArray(p.ids)) return null;
-    return { ids: p.ids.map(x => String(x).toLowerCase()), club: String(p.c || "") };
-  } catch (e) { return null; }
+  if (!env.TOKEN_SECRET) return null;
+  const p = await readToken(portalKey(env), tok);
+  if (!p || !p.exp || p.exp < Date.now() || !Array.isArray(p.ids)) return null;
+  return { ids: p.ids.map(x => String(x).toLowerCase()), club: String(p.c || "") };
 }
 // Mengembalikan daftar id murid (huruf kecil) yang boleh dibuka token ini, atau null bila token tidak sah
 export async function tokenIds(env, tok) {

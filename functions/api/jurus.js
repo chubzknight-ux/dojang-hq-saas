@@ -3,13 +3,12 @@
 // Admin klub       : X-Dojang-Admin-Token ; Pelatih: X-Dojang-Token (hanya unit yang diberikan)
 // Koleksi "jurus" PROTECTED (tidak ikut sinkron /api/all). Nama & unit selalu diambil dari data murid, bukan dari HP.
 import { J } from "./_auth.js";
-import { ownerOf, userFromToken, scopeOf, loadClub, clubInfo, hitLimit, wibToday } from "./staff.js";
+import { ownerOf, userFromToken, scopeOf, loadClub, clubInfo, hitLimit } from "./staff.js";
+import { wibToday, dateOf, NOSTORE } from "./_util.js";
 import { tokenIds } from "./portal.js";
 
 const KEEP_DAYS = 180;
-const NOSTORE = { "Cache-Control": "no-store" };
 const ok = o => Response.json(o, { headers: NOSTORE });
-const dateOf = ts => new Date(ts + 7 * 3600e3).toISOString().slice(0, 10);
 // indeks sabuk murid (0 = Putih ... 10 = Hitam) menjadi geup 10..1 (Hitam memakai materi geup 1)
 const geupOf = bi => 10 - Math.max(0, Math.min(9, Number(bi) || 0));
 const validGeup = g => Number.isInteger(g) && g >= 1 && g <= 10;

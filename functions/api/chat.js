@@ -15,7 +15,8 @@
 // dan CHAT_ANON_DAILY pertanyaan tanpa login / hari untuk seluruh aplikasi (bawaan 300).
 
 import { J, authenticate } from "./_auth.js";
-import { userFromToken, hitLimit, wibToday, addDaysYmd as addDays } from "./staff.js";
+import { userFromToken, hitLimit } from "./staff.js";
+import { wibToday, addDaysYmd as addDays } from "./_util.js";
 import { tokenIds } from "./portal.js";
 import * as allApi from "./all.js";
 import * as staffApi from "./staff.js";

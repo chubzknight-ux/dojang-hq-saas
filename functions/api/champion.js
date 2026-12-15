@@ -1,6 +1,6 @@
 import { J } from "./_auth.js";
-import { clip } from "./_billing.js";
-import { ownerOf, userFromToken, scopeOf, loadClub, clubInfo, hitLimit, wibToday } from "./staff.js";
+import { ownerOf, userFromToken, scopeOf, loadClub, clubInfo, hitLimit } from "./staff.js";
+import { clip, wibToday, dateOf, NOSTORE } from "./_util.js";
 import { tokenIds } from "./portal.js";
 
 // ===== Champion: PR latihan di rumah (cek form via kamera) + absen PR =====
@@ -40,8 +40,6 @@ export function itemsFor(pr, sid, date) {
 }
 const FOTO_DAYS = 60;
 const okDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
-const dateOf = ts => new Date(ts + 7 * 3600e3).toISOString().slice(0, 10);
-const NOSTORE = { "Cache-Control": "no-store" };
 
 async function kidCtx(env, request) {
   const ids = await tokenIds(env, request.headers.get("X-Portal-Token"));

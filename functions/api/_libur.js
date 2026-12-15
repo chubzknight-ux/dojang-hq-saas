@@ -1,7 +1,9 @@
 // Libur latihan dari pengumuman bertanda libur: {libur:true, liburDari, liburSampai, unit ("" = semua unit), bebasIuran:["YYYY-MM"]}.
 // Sama dengan helper di js/app-core.js (liburOn, bebasIuran, attCalc) supaya portal, chatbot dan admin menghitung hal yang sama:
 // tanggal libur bukan sesi (kehadiran tidak turun) dan bulan bebasIuran tidak ditagih.
-export const isYmd = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+import { isYmd, addDaysYmd } from "./_util.js";
+
+export { isYmd };
 const low = x => String(x || "").trim().toLowerCase();
 export const liburOf = list =>
   (Array.isArray(list) ? list : []).filter(u => u && u.libur && isYmd(u.liburDari) && isYmd(u.liburSampai));
@@ -47,7 +49,6 @@ export function feeOffDays(list, st, m, unit) {
   if (mk > a) add(baru, a, mk > b ? b : addDaysYmd(mk, -1));
   return { days, off: new Set([...cuti, ...lib, ...baru]).size, cuti: cuti.size, libur: lib.size, baru: baru.size };
 }
-const addDaysYmd = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 // murid baru (separuh bulan): bulan sebelum masuk, atau masuk setelah pertengahan bulan → bulan itu tidak ditagih
 export function baruMonth(st, m) {
   const mk = st && isYmd(st.masuk) ? st.masuk : "";

@@ -1,17 +1,18 @@
 import { J, authenticate, getDoc, putDoc, delDoc, PROTECTED, CLUB_COLLS, hashPin, safeImg } from "../../_auth.js";
 import { audit } from "../../staff.js";
-import { planOfClub, usageOf, wibToday } from "../../_billing.js";
+import { planOfClub, usageOf } from "../../_billing.js";
+import { validId, wibToday } from "../../_util.js";
 import { withCutiHist } from "../../_libur.js";
 
 // ID "__proto__" / "constructor" / "prototype" ditolak: di kode yang memakai objek biasa (ids[id]) dibaca sebagai properti bawaan JavaScript
 const BAD_ID = /^(__proto__|constructor|prototype|hasownproperty|tostring|valueof)$/i;
-const valid = p => /^[a-z_]{1,30}$/.test(p.coll) && /^[A-Za-z0-9_-]{1,120}$/.test(p.id) && !BAD_ID.test(p.id) && !BAD_ID.test(p.coll);
+const valid = p => /^[a-z_]{1,30}$/.test(p.coll) && validId(p.id) && !BAD_ID.test(p.id) && !BAD_ID.test(p.coll);
+const MAX_BODY = 2_000_000;
 const readBody = async request => {
-  if (Number(request.headers.get("content-length") || 0) > 2_000_000) return null;
+  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return null;
   const b = await request.json().catch(() => null);
   return b && typeof b === "object" && !Array.isArray(b) ? b : null;
 };
-const MAX_BODY = 2_000_000;
 const tooBig = b => JSON.stringify(b).length > MAX_BODY;
 
 class PinError extends Error {}
@@ -65,30 +66,46 @@ function needsPlanCheck(auth, coll, existing, next) {
 }
 
 // Koleksi khusus (akun pelatih, daftar klub) hanya lewat jalur masing-masing; selain itu hanya koleksi data klub yang dikenal
-const blocked = (params, auth) => params.coll !== "clubs" && (PROTECTED.has(params.coll) || !CLUB_COLLS.has(params.coll));
+const blocked = params => params.coll !== "clubs" && (PROTECTED.has(params.coll) || !CLUB_COLLS.has(params.coll));
 
-export async function onRequestPut({ params, env, request }) {
+// Pemeriksaan yang sama untuk PUT / PATCH / DELETE: login, id & koleksi sah, isi (bila withBody) berupa objek JSON tidak terlalu besar.
+// Mengembalikan { auth, body } atau { res } (balasan galat).
+async function guard({ params, env, request }, withBody) {
   const auth = await authenticate(env, request);
-  if (!auth.ok) return J({ error: auth.error }, auth.status);
-  if (!valid(params)) return J({ error: "bad id" }, 400);
-  if (blocked(params, auth)) return J({ error: "forbidden" }, 403);
-
-  let b = await readBody(request);
-  if (!b) return J({ error: "bad body" }, 400);
-  if (tooBig(b)) return J({ error: "too large" }, 413);
-
-  if (params.coll === "clubs") {
-    if (auth.role !== "superadmin") return J({ error: "forbidden" }, 403);
-    const old = await env.DB.prepare("SELECT data FROM docs WHERE coll = 'clubs' AND id = ?").bind(params.id).first();
-    let doc;
-    try { doc = await clubDoc(b, old ? JSON.parse(old.data) : null); } catch (e) { if (e instanceof PinError) return J({ error: e.message }, 400); throw e; }
-    await env.DB.prepare("INSERT OR REPLACE INTO docs(coll, id, data) VALUES('clubs', ?, ?)")
-      .bind(params.id, JSON.stringify(doc))
-      .run();
-    return J({ ok: true });
+  if (!auth.ok) return { res: J({ error: auth.error }, auth.status) };
+  if (!valid(params)) return { res: J({ error: "bad id" }, 400) };
+  if (blocked(params)) return { res: J({ error: "forbidden" }, 403) };
+  if (params.coll === "clubs" && auth.role !== "superadmin") return { res: J({ error: "forbidden" }, 403) };
+  let body = null;
+  if (withBody) {
+    body = await readBody(request);
+    if (!body) return { res: J({ error: "bad body" }, 400) };
+    if (tooBig(body)) return { res: J({ error: "too large" }, 413) };
   }
+  if (params.coll !== "clubs" && !auth.clubId) return { res: J({ error: "club context required" }, 400) };
+  return { auth, body };
+}
+const clubRow = async (env, id) => {
+  const r = await env.DB.prepare("SELECT data FROM docs WHERE coll = 'clubs' AND id = ?").bind(id).first();
+  return r ? JSON.parse(r.data) : null;
+};
+// Simpan data klub (Super Admin). merge = PATCH: kolom lama yang tidak dikirim tetap ada.
+async function saveClub(env, id, b, merge) {
+  const cur = await clubRow(env, id);
+  let doc;
+  try { doc = await clubDoc(b, cur); } catch (e) { if (e instanceof PinError) return J({ error: e.message }, 400); throw e; }
+  if (merge) doc = { ...(cur || {}), ...doc };
+  await env.DB.prepare("INSERT OR REPLACE INTO docs(coll, id, data) VALUES('clubs', ?, ?)").bind(id, JSON.stringify(doc)).run();
+  return J({ ok: true });
+}
 
-  if (!auth.clubId) return J({ error: "club context required" }, 400);
+export async function onRequestPut(ctx) {
+  const { params, env } = ctx;
+  const g = await guard(ctx, true);
+  if (g.res) return g.res;
+  const { auth } = g;
+  let b = g.body;
+  if (params.coll === "clubs") return saveClub(env, params.id, b, false);
 
   const existing = await getDoc(env, auth.clubId, params.coll, params.id);
   if (existing && existing.foreign) return J({ error: "forbidden cross-tenant" }, 403);
@@ -106,29 +123,12 @@ export async function onRequestPut({ params, env, request }) {
   return J({ ok: true });
 }
 
-export async function onRequestPatch({ params, env, request }) {
-  const auth = await authenticate(env, request);
-  if (!auth.ok) return J({ error: auth.error }, auth.status);
-  if (!valid(params)) return J({ error: "bad id" }, 400);
-  if (blocked(params, auth)) return J({ error: "forbidden" }, 403);
-
-  const b = await readBody(request);
-  if (!b) return J({ error: "bad body" }, 400);
-  if (tooBig(b)) return J({ error: "too large" }, 413);
-
-  if (params.coll === "clubs") {
-    if (auth.role !== "superadmin") return J({ error: "forbidden" }, 403);
-    const cur = await env.DB.prepare("SELECT data FROM docs WHERE coll = 'clubs' AND id = ?").bind(params.id).first();
-    const curD = cur ? JSON.parse(cur.data) : {};
-    let merged;
-    try { merged = { ...curD, ...(await clubDoc(b, curD)) }; } catch (e) { if (e instanceof PinError) return J({ error: e.message }, 400); throw e; }
-    await env.DB.prepare("INSERT OR REPLACE INTO docs(coll, id, data) VALUES('clubs', ?, ?)")
-      .bind(params.id, JSON.stringify(merged))
-      .run();
-    return J({ ok: true });
-  }
-
-  if (!auth.clubId) return J({ error: "club context required" }, 400);
+export async function onRequestPatch(ctx) {
+  const { params, env, request } = ctx;
+  const g = await guard(ctx, true);
+  if (g.res) return g.res;
+  const { auth, body: b } = g;
+  if (params.coll === "clubs") return saveClub(env, params.id, b, true);
 
   const cur = await getDoc(env, auth.clubId, params.coll, params.id);
   if (cur && cur.foreign) return J({ error: "forbidden cross-tenant" }, 403);
@@ -164,19 +164,15 @@ export async function onRequestPatch({ params, env, request }) {
   return J({ ok: true });
 }
 
-export async function onRequestDelete({ params, env, request }) {
-  const auth = await authenticate(env, request);
-  if (!auth.ok) return J({ error: auth.error }, auth.status);
-  if (!valid(params)) return J({ error: "bad id" }, 400);
-  if (blocked(params, auth)) return J({ error: "forbidden" }, 403);
-
+export async function onRequestDelete(ctx) {
+  const { params, env } = ctx;
+  const g = await guard(ctx, false);
+  if (g.res) return g.res;
+  const { auth } = g;
   if (params.coll === "clubs") {
-    if (auth.role !== "superadmin") return J({ error: "forbidden" }, 403);
     await env.DB.prepare("DELETE FROM docs WHERE coll = 'clubs' AND id = ?").bind(params.id).run();
     return J({ ok: true });
   }
-
-  if (!auth.clubId) return J({ error: "club context required" }, 400);
 
   const cur = await getDoc(env, auth.clubId, params.coll, params.id);
   if (cur && cur.foreign) return J({ error: "forbidden cross-tenant" }, 403);
