@@ -199,19 +199,48 @@ function ctkRender() {
     ms = ctkMonths(ctk.ym, ctk.n),
     data = ctkData(list, ms),
     opt = (v, t, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(t)}</option>`;
+  ctk.out = { list, data, unit: ctk.unit, ms, rekap: ctk.rekap && !ctk.sid };
   box.querySelector(".ck-bar").innerHTML = `<div class="ck-in">
 <div><label for="ckUnit">${T("Unit", "Unit")}</label><select id="ckUnit">${units.map((u) => opt(u, u, u === ctk.unit)).join("")}</select></div>
 <div><label for="ckSid">${T("Murid", "Student")}</label><select id="ckSid">${opt("", T("Semua murid unit ini", "All students in this unit"), !ctk.sid)}${all.map((s) => opt(s.id, s._n + (s.cuti ? T(" (cuti)", " (on leave)") : ""), s.id === ctk.sid)).join("")}</select></div>
 <div><label for="ckN">${T("Periode", "Period")}</label><select id="ckN">${[1, 3, 6, 12].map((n) => opt(n, n + T(" bulan", n > 1 ? " months" : " month"), n === ctk.n)).join("")}</select></div>
 <div><label for="ckYm">${T("Sampai bulan", "Up to month")}</label><input id="ckYm" type="month" value="${esc(ctk.ym)}" max="${ymd().slice(0, 7)}"></div>
 ${ctk.sid ? "" : `<label class="ck-rk"><input id="ckRk" type="checkbox"${ctk.rekap ? " checked" : ""}>${T("Sertakan rekap unit", "Include unit summary")}</label>`}</div>
-<div class="ck-act"><button type="button" data-ck="print"${list.length ? "" : " disabled"}>${T("Cetak / simpan PDF", "Print / save PDF")}</button><button type="button" class="gh" data-ck="close">${T("Tutup", "Close")}</button><span>${list.length} ${T("murid", list.length === 1 ? "student" : "students")}${skip ? ", " + skip + T(" murid cuti dilewati", " on leave skipped") : ""}</span></div>`;
+<div class="ck-act"><button type="button" data-ck="pdf"${list.length ? "" : " disabled"}>${CTK_IOS ? T("Cetak / simpan PDF", "Print / save PDF") : T("Simpan PDF", "Save PDF")}</button>${CTK_IOS ? "" : `<button type="button" class="gh" data-ck="print"${list.length ? "" : " disabled"}>${T("Cetak", "Print")}</button>`}<button type="button" class="gh" data-ck="close">${T("Tutup", "Close")}</button><span>${list.length} ${T("murid", list.length === 1 ? "student" : "students")}${skip ? ", " + skip + T(" murid cuti dilewati", " on leave skipped") : ""}</span></div>`;
   box.querySelector(".ck-sc").innerHTML = list.length
     ? (ctk.rekap && !ctk.sid ? ctkRekap(list, data, ctk.unit, ms) : "") + list.map((s) => ctkPage(s, data.get(s.id), ctk.unit, ms)).join("")
     : `<p style="text-align:center">${T("Tidak ada murid aktif di unit ini.", "No active students in this unit.")}</p>`;
   // judul halaman menjadi nama file saat disimpan sebagai PDF
   document.title = [T("Laporan", "Report"), ctk.unit, ...(ctk.sid ? [list[0]._n] : []), ctkPeriod(ms)].join(" ").replace(/[\\/:*?"<>|]/g, " ");
   ctkFit();
+}
+// iPhone / iPad (iPad mengaku sebagai Mac): window.print() tidak jalan di aplikasi Home Screen, jadi hanya jalur PDF yang ditampilkan
+const CTK_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+async function ctkPdf() {
+  let f;
+  try {
+    f = laporanPdf(ctk.out, document.title);
+  } catch (x) {
+    console.warn("pdf", x);
+    return toast(T("Gagal membuat PDF. Coba lagi.", "Failed to create the PDF. Please try again."));
+  }
+  // menu Bagikan harus dibuka langsung dari ketukan, jadi tidak ada yang ditunggu sebelum baris ini
+  if (CTK_IOS && navigator.canShare && navigator.canShare({ files: [f] })) {
+    try {
+      return await navigator.share({ files: [f] });
+    } catch (x) {
+      if (x && x.name === "AbortError") return; // ditutup pengguna
+      console.warn("share", x);
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(f);
+  a.download = f.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast(T("PDF disimpan di folder unduhan", "PDF saved to downloads"));
 }
 function ctkFit() {
   const sc = document.querySelector("#cetak .ck-sc");
@@ -249,6 +278,7 @@ function bukaCetak(sid) {
   box.setAttribute("aria-label", T("Cetak laporan murid", "Print student reports"));
   box.innerHTML = '<div class="ck-bar"></div><div class="ck-pages"><div class="ck-sc"></div></div>';
   document.body.appendChild(box);
+  siapkanLogoPdf();
   ctkRender();
   box.querySelector("#ckUnit").focus();
   if (document.fonts) document.fonts.ready.then(ctkFit); // tinggi halaman berubah setelah huruf termuat
@@ -256,7 +286,8 @@ function bukaCetak(sid) {
     const b = e.target.closest("[data-ck]");
     if (!b) return;
     if (b.dataset.ck === "close") ctkClose();
-    else window.print();
+    else if (b.dataset.ck === "print") window.print();
+    else ctkPdf();
   });
   box.addEventListener("change", (e) => {
     const t = e.target;

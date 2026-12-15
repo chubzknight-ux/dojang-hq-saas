@@ -162,6 +162,16 @@ for (const u of await page.evaluate(() => ctkUnits())) for (const n of ["1", "12
   x.forEach((m) => bad(where, m));
   if (BROKEN.test(r.t) || /Rp\s?\d|iuran/i.test(r.t)) bad(where, "teks rusak / iuran ikut tercetak di unit " + u);
 }
+{
+  // PDF dibuat sendiri (iPhone Home Screen tidak punya window.print)
+  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click('[data-ck="pdf"]')]).catch((e) => [bad(where, "PDF tidak terunduh: " + e.message)]);
+  if (dl) {
+    const pdf = fs.readFileSync(await dl.path(), "latin1"), min = await page.evaluate(() => ctk.out.list.length + (ctk.out.rekap ? 1 : 0));
+    if (!pdf.startsWith("%PDF-") || !/\.pdf$/.test(dl.suggestedFilename())) bad(where, "bukan file PDF");
+    if (+(pdf.match(/\/Count (\d+)/) || [])[1] < min) bad(where, "halaman PDF kurang dari jumlah murid");
+    if (BROKEN.test(pdf.replace(/stream\n\xff\xd8[\s\S]*?endstream/g, ""))) bad(where, "teks rusak di PDF");
+  }
+}
 await page.click('[data-ck="print"]');
 if (!(await page.evaluate(() => window.__printed === 1))) bad(where, "tombol cetak tidak jalan");
 await page.click('[data-ck="close"]');
