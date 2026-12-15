@@ -150,7 +150,7 @@ for (const u of await page.evaluate(() => ctkUnits())) for (const per of ["1", "
   for (const isi of ["semua", "murid", "rekap"]) {
     await page.selectOption("#ckIsi", isi);
     const r = await page.evaluate((u) => {
-      const l = ctkList(u).filter((s) => !s.cuti), ms = ctkMonths(), end = ms[ms.length - 1], d = ctkData(l, ms), pg = [...document.querySelectorAll("#cetak .ck-pages svg")], out = [];
+      const l = ctkList(u).filter((s) => !s.cuti), ms = ctkMonths(), end = ms[ms.length - 1], d = ctkData(l, ms, u), pg = [...document.querySelectorAll("#cetak .ck-pages svg")], out = [];
       // nilai yang pernah diisi (sampai bulan laporan) tidak boleh tampil kosong
       l.forEach((s) => SK_EVAL_FIELDS.forEach((f, i) => {
         const has = E.some((e) => !isParentCoachEvalDoc(e) && e.ev && e.ev[s.id] && String(e.date || e.id).slice(0, 7) <= end && readEvalFieldScore(e.ev[s.id], f) !== null);

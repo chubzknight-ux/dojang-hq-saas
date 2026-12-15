@@ -70,6 +70,35 @@ test("klien: kelas berikutnya melompati hari libur", () => {
   assert.equal(c.clsNext(cls, now).mins, 360);
 });
 
+// Kasus nyata: Edbert & Ethan di Terazza + Chevalier. Latihan di Terazza saat Chevalier libur bukan sesi Chevalier.
+test("murid 2 unit: laporan satu unit hanya menghitung sesi unit itu (klien & server sama)", async () => {
+  const c = client(), sv = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "_libur.js")).href);
+  const L = [{ id: "ed", unit: "Terazza", unit2: ["Chevalier PIK 2"] }, { id: "t", unit: "Terazza" }, { id: "ch", unit: "Chevalier PIK 2" }];
+  const A = [
+    { id: "2026-11-03", ids: { ed: true, t: true } },  // Selasa, Terazza saja
+    { id: "2026-11-05", ids: { ed: true, ch: true } }, // Kamis, Chevalier saja
+    { id: "2026-11-12", ids: { ch: true } },           // Kamis, Edbert tidak datang
+    { id: "2026-11-19", ids: { ed: true } },           // Kamis, hanya Edbert: ikut jadwal = Chevalier
+    { id: "2026-12-01", ids: { ed: true, t: true } },  // Chevalier libur
+    { id: "2026-12-03", ids: { ed: true } }            // Kamis, jadwal Chevalier tetapi libur: unit utama
+  ];
+  const lib = [{ libur: true, liburDari: "2026-12-01", liburSampai: "2026-12-31", unit: "Chevalier PIK 2" }];
+  const jad = [{ unit: "Terazza", h: "Selasa", j: "16.00" }, { unit: "Chevalier PIK 2", h: "Kamis", j: "15.00" }];
+  const f = (m, unit) => c.attCalc(L, A, lib, m, { all: L, jad, unit });
+  const cv = f("", "chevalier pik 2"), tz = f("", "Terazza"), semua = f("");
+  assert.deepEqual({ ...cv.get("ed") }, { h: 2, n: 3, pct: 67 });
+  assert.deepEqual({ ...cv.get("ch") }, { h: 2, n: 3, pct: 67 }, "sesi Terazza tidak membuat murid Chevalier dianggap bolos");
+  assert.deepEqual({ ...f("2026-12", "Chevalier PIK 2").get("ed") }, { h: 0, n: 0, pct: 0 }, "Chevalier libur: sama dengan murid lain");
+  assert.deepEqual({ ...tz.get("ed") }, { h: 3, n: 3, pct: 100 });
+  assert.deepEqual({ ...semua.get("ed") }, { h: 5, n: 6, pct: 83 }, "tanpa unit: gabungan kedua unit");
+  for (const st of L) {
+    const r = sv.attSessions(L, A, lib, st, jad);
+    assert.deepEqual([r.filter((x) => x.hadir).length, r.length], [semua.get(st.id).h, semua.get(st.id).n], st.id);
+  }
+  // daftar murid yang tampil (mis. hanya Chevalier) tidak mengubah sesi selama all = semua murid
+  assert.deepEqual({ ...c.attCalc([L[0]], A, lib, "", { all: L, jad, unit: "Chevalier PIK 2" }).get("ed") }, { h: 2, n: 3, pct: 67 });
+});
+
 test("server: sesi kehadiran portal tanpa libur dan tanpa latihan unit lain", async () => {
   const L = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "_libur.js")).href);
   const students = [{ id: "a", unit: "A" }, { id: "b", unit: "B" }];

@@ -194,7 +194,7 @@ export async function onRequestGet({ request, env }) {
     student,
     siblings,
     // hanya sesi unit anak ini, tanpa hari libur (sebelumnya semua tanggal klub, jadi latihan unit lain & libur terhitung bolos)
-    attendance: attSessions(students, attendance, pengumuman, st),
+    attendance: attSessions(students, attendance, pengumuman, st, classes),
     payments: normalizedPayments,
     iuran,
     evaluations: evaluations
