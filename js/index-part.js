@@ -1,1 +1,2 @@
-if(window.__APP_PART)document.write('<script src="/js/app-'+window.__APP_PART+'.js?v=43"><\/script>');
+// Muat bagian aplikasi sesuai window.__APP_PART (diisi app-core.js). Angka ?v= diisi otomatis oleh tools/versi.mjs.
+(function(){var P={admin:"/js/app-admin.js?v=8abdca8f",portal:"/js/app-portal.js?v=4b723a94","profil-pelatih":"/js/app-profil-pelatih.js?v=68d31a73","pelatih-publik":"/js/app-pelatih-publik.js?v=c483687f"},s=P[window.__APP_PART];if(s)document.write('<script src="'+s+'"><\/script>')})();

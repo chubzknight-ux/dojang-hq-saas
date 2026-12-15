@@ -6,7 +6,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
-const [, , repo, variant = "saas", port = "8788"] = process.argv;
+const [, , repoArg = ".", variant = "saas", port = "8788"] = process.argv;
+const repo = path.resolve(repoArg);   // path relatif (mis. ".") juga boleh
 const sq = new DatabaseSync(":memory:");
 sq.exec("CREATE TABLE docs(coll TEXT NOT NULL,id TEXT NOT NULL,data TEXT NOT NULL,PRIMARY KEY(coll,id))");
 const DB = { prepare(sql) { const st = sq.prepare(sql); let a = []; const o = { bind(...x) { a = x; return o; }, async first() { return st.get(...a) || null; }, async all() { return { results: st.all(...a) }; }, async run() { const r = st.run(...a); return { meta: { changes: Number(r.changes) } }; } }; return o; } };

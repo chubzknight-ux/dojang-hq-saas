@@ -106,7 +106,6 @@ export async function onRequestPost({request,env}){
   if(body.mode==="poomsae_wt"){
     const tel=body.telemetry;
     if(!tel||typeof tel!=="object"||JSON.stringify(tel).length>60000)return J({error:"Data telemetri tidak valid"},400);
-    const dr=Array.isArray(body.durRange)&&body.durRange.length===2?body.durRange.map(x=>Math.max(1,Math.min(600,Number(x)||0))):[5,8];
     const prompt=`PERAN & KONTEKS:
 Anda adalah Wasit Internasional World Taekwondo (WT) dan Pelatih Kepala Poomsae Kukkiwon. Anda akan menerima data telemetri biomekanik dalam format JSON yang diekstrak secara lokal dari video penampilan Poomsae (tanpa lampiran video).
 

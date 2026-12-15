@@ -1,18 +1,15 @@
-import { J as _J, cleanSlug, clubRows, putDoc, getDoc } from "./_auth.js";
-import { clip } from "./_billing.js";
+import { J, cleanSlug, clubRows, putDoc, getDoc } from "./_auth.js";
+import { clip, hex, sha256, validId } from "./_util.js";
 import { userFromToken, ownerOf, cleanEvalDoc, jsonEtag, unitScope, scopeOf, audit, loadClub, clubInfo, hitLimit, ageOf } from "./staff.js";
 import { tokenData } from "./portal.js";
 
-const J = _J;
-const validId = id => /^[A-Za-z0-9_-]{1,120}$/.test(id);
 const isCoachEval = (id, d) => (d && d.type === "coach_eval") || String(id).startsWith("coach_eval__");
 const DEF_UNIT = "Utama";
 // Ulasan untuk publik: hanya nilai & komentar. Tanpa ID dokumen (ID lama memuat ID murid = kunci portal orang tua),
 // tanpa nama orang tua dan tanpa nama murid.
 const publicReview = d => ({ type: "coach_eval", targetCoachId: clip(d.targetCoachId, 80), targetCoachName: clip(d.targetCoachName, 120), date: clip(d.date, 10), updatedAt: clip(d.updatedAt, 20), ratings: d.ratings && typeof d.ratings === "object" ? d.ratings : {}, comment: clip(d.comment, 1500) });
-const hex = u8 => Array.from(u8, b => b.toString(16).padStart(2, "0")).join("");
 async function reviewId(clubId, coachId, date, key) {
-  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("dojang-review|" + clubId + "|" + key)));
+  const h = await sha256("dojang-review|" + clubId + "|" + key);
   return "coach_eval__" + coachId + "__" + date + "__" + hex(h.slice(0, 10));
 }
 

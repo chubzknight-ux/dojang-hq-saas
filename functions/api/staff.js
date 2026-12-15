@@ -5,44 +5,21 @@
 
 import { J, authenticate, cleanSlug, getDoc, putDoc, clubRows, ensureSchema, rlBump, rlClear, safeImg } from "./_auth.js";
 import { unitSesi, unitKeys, hadirDi } from "./_libur.js";
+import { b64, unb64, b64u, randBytes, sameBytes as same, pbkdf2, sha256, hex, signToken, readToken, clip, ipOf, validId as validSid, wibToday, addDaysYmd, clubState } from "./_util.js";
 
-const enc = new TextEncoder();
-const ITER = 100000;               // batas maksimum PBKDF2 di Cloudflare Workers
+export { wibToday, addDaysYmd };
+
 const TOKEN_DAYS = 14;
 const MAX_FAILS = 5;
 const LOCK_MIN = 15;
-
-const toB64 = u8 => { let s = ""; u8.forEach(b => s += String.fromCharCode(b)); return btoa(s); };
-const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-const toB64u = u8 => toB64(u8).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const fromB64u = s => fromB64(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
-const rand = n => crypto.getRandomValues(new Uint8Array(n));
-const clip = (s, n) => String(s == null ? "" : s).slice(0, n);
-
-async function sha(s) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(String(s))));
-}
-function same(a, b) {
-  if (a.length !== b.length) return false;
-  let r = 0;
-  for (let i = 0; i < a.length; i++) r |= a[i] ^ b[i];
-  return r === 0;
-}
-async function pbkdf2(pass, salt) {
-  const key = await crypto.subtle.importKey("raw", enc.encode(String(pass)), "PBKDF2", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ITER }, key, 256));
-}
 
 // Rahasia untuk menandatangani token login pelatih: WAJIB TOKEN_SECRET (teks acak panjang) di Cloudflare.
 // Dulu memakai SUPERADMIN_PIN sebagai cadangan, tetapi itu membuat setiap pelatih bisa menebak PIN Super Admin
 // secara offline dari token miliknya sendiri. Tanpa TOKEN_SECRET, login pelatih ditolak.
 const secretOf = env => String(env.TOKEN_SECRET || "");
-async function hmacKey(env) {
-  return crypto.subtle.importKey("raw", enc.encode("dojang-staff-v2|" + secretOf(env)), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-}
+const staffKey = env => "dojang-staff-v2|" + secretOf(env);
 
 export const slugName = s => String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "item";
-const validSid = id => /^[A-Za-z0-9_-]{1,120}$/.test(id);
 const validUser = u => /^[a-z0-9._-]{3,30}$/.test(u);
 const permOf = u => ({ absen: !!(u && u.perm && u.perm.absen), nilai: !!(u && u.perm && u.perm.nilai) });
 const staffId = (club, username) => club + "__" + username;
@@ -54,12 +31,9 @@ export async function loadClub(env, clubId) {
   if (!id) return { error: "Klub tidak ditemukan.", status: 404 };
   const row = await env.DB.prepare("SELECT id, data FROM docs WHERE coll='clubs' AND id=?").bind(id).first();
   if (!row) return { error: "Klub tidak ditemukan.", status: 404 };
-  const c = JSON.parse(row.data);
-  if (c.status === "suspended") return { error: "Akun dojang sedang dinonaktifkan sementara. Hubungi pengelola dojang.", status: 402 };
-  if (c.expiresAt) {
-    const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-    if (String(c.expiresAt) < today) return { error: "Masa aktif langganan dojang telah berakhir. Hubungi pengelola dojang.", status: 402 };
-  }
+  const c = JSON.parse(row.data), st = clubState(c);
+  if (st === "suspended") return { error: "Akun dojang sedang dinonaktifkan sementara. Hubungi pengelola dojang.", status: 402 };
+  if (st === "expired") return { error: "Masa aktif langganan dojang telah berakhir. Hubungi pengelola dojang.", status: 402 };
   return { club: { id: row.id, ...c } };
 }
 // Info klub yang aman dibagikan. Logo: yang diunggah admin klub (koleksi settings/logo) didahulukan, lalu logo dari Super Admin.
@@ -133,8 +107,6 @@ function cleanAttendance(user, id, d, scope) {
 }
 
 // ===== Pembatasan unit: akun bisa dibatasi ke unit tertentu (kosong = semua unit) =====
-export const wibToday = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
-export const addDaysYmd = (d, n) => new Date(Date.parse(d + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 // Usia dari tanggal lahir (YYYY-MM-DD, tanggal WIB). Kalau kosong/tidak valid pakai angka usia lama.
 export function ageOf(lahir, fb) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(lahir || ""));
@@ -204,7 +176,6 @@ async function putUser(env, clubId, username, data) {
 
 // ===== Batas percobaan salah per perangkat (IP): 15x / 15 menit =====
 const RL_MAX = 15, RL_WIN = 15 * 60000;
-const ipOf = request => request.headers.get("CF-Connecting-IP") || "unknown";
 async function rlGet(env, request) {
   const r = await env.DB.prepare("SELECT data FROM docs WHERE coll='staff_rl' AND id=?").bind(ipOf(request)).first();
   return r ? JSON.parse(r.data) : null;
@@ -249,31 +220,21 @@ const TOO_MANY = { error: "Terlalu banyak percobaan dari perangkat ini. Coba lag
 // Balasan JSON dengan ETag: kalau data tidak berubah, kirim 304 (hemat kuota)
 export async function jsonEtag(request, obj) {
   const body = JSON.stringify(obj);
-  const h = await sha(body);
-  const tag = '"' + Array.from(h.slice(0, 12), b => b.toString(16).padStart(2, "0")).join("") + '"';
+  const tag = '"' + hex((await sha256(body)).slice(0, 12)) + '"';
   const inm = (request.headers.get("If-None-Match") || "").replace(/^W\//, "");
   const base = { "cache-control": "no-store", ETag: tag };
   if (inm === tag) return new Response(null, { status: 304, headers: base });
   return new Response(body, { status: 200, headers: { "content-type": "application/json", ...base } });
 }
 
-async function makeToken(env, u) {
-  const payload = toB64u(enc.encode(JSON.stringify({ c: u.clubId, u: u.username, pv: u.pv, exp: Date.now() + TOKEN_DAYS * 864e5 })));
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(payload)));
-  return payload + "." + toB64u(sig);
-}
+const makeToken = (env, u) => signToken(staffKey(env), { c: u.clubId, u: u.username, pv: u.pv, exp: Date.now() + TOKEN_DAYS * 864e5 });
 // Mengembalikan akun pelatih (dengan clubId) bila token sah, klub aktif, dan akun aktif. Kalau tidak: null.
 export async function userFromToken(request, env) {
-  const t = request.headers.get("X-Dojang-Token") || "";
-  const i = t.indexOf(".");
-  if (i < 1 || !secretOf(env)) return null;
+  if (!secretOf(env)) return null;
   await ensureSchema(env);
   try {
-    const payload = t.slice(0, i);
-    const ok = await crypto.subtle.verify("HMAC", await hmacKey(env), fromB64u(t.slice(i + 1)), enc.encode(payload));
-    if (!ok) return null;
-    const p = JSON.parse(new TextDecoder().decode(fromB64u(payload)));
-    if (!p.exp || p.exp < Date.now() || !p.c) return null;
+    const p = await readToken(staffKey(env), request.headers.get("X-Dojang-Token"));
+    if (!p || !p.exp || p.exp < Date.now() || !p.c) return null;
     const u = await getUser(env, p.c, p.u);
     if (!u || !u.active || u.pv !== p.pv) return null;
     const c = await loadClub(env, p.c);
@@ -383,13 +344,13 @@ export async function onRequestPost({ request, env }) {
       return J({ error: "Terlalu banyak percobaan untuk akun ini. Coba lagi dalam " + LOCK_MIN + " menit." }, 429);
     const u = clubId && validUser(username) ? await getUser(env, clubId, username) : null;
 
-    if (!u) { await pbkdf2(password, rand(16)); return J(bad, 401); }   // samakan waktu respons
+    if (!u) { await pbkdf2(password, randBytes(16)); return J(bad, 401); }   // samakan waktu respons
 
     if (u.lockUntil && u.lockUntil > Date.now()) {
       const m = Math.ceil((u.lockUntil - Date.now()) / 60000);
       return J({ error: "Terlalu banyak percobaan. Coba lagi dalam " + m + " menit." }, 429);
     }
-    const good = same(await pbkdf2(password, fromB64(u.salt)), fromB64(u.hash));
+    const good = same(await pbkdf2(password, unb64(u.salt)), unb64(u.hash));
     if (!good) return J(bad, 401);
     await rlClear(env, ipOf(request));
     await rlClear(env, ak);
@@ -419,10 +380,10 @@ export async function onRequestPost({ request, env }) {
     if (await getUser(env, clubId, username)) return J({ error: "Nama pengguna sudah dipakai. Pilih yang lain." }, 409);
     const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM docs WHERE coll='staff' AND json_extract(data,'$.clubId')=? AND json_extract(data,'$.pending')=1").bind(clubId).first();
     if (cnt && cnt.n >= 30) return J({ error: "Terlalu banyak pendaftar yang belum disetujui. Hubungi pelatih utama." }, 429);
-    const salt = rand(16);
+    const salt = randBytes(16);
     await putUser(env, clubId, username, {
       username, name, role: "pelatih", active: false, pending: true, perm: { absen: false, nilai: false }, units: [],
-      salt: toB64(salt), hash: toB64(await pbkdf2(password, salt)), pv: toB64u(rand(9)),
+      salt: b64(salt), hash: b64(await pbkdf2(password, salt)), pv: b64u(randBytes(9)),
       fails: 0, lockUntil: 0, mustChange: false,
       createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
     });
@@ -439,14 +400,14 @@ export async function onRequestPost({ request, env }) {
     if (user.lockUntil && user.lockUntil > Date.now()) return J({ error: "Terlalu banyak percobaan. Coba lagi nanti." }, 429);
     const ak = acctKey(user.clubId, user.username);
     if (await rlOver(env, ak, MAX_FAILS)) return J({ error: "Terlalu banyak percobaan. Coba lagi nanti." }, 429);
-    const good = same(await pbkdf2(oldp, fromB64(user.salt)), fromB64(user.hash));
+    const good = same(await pbkdf2(oldp, unb64(user.salt)), unb64(user.hash));
     const { _club, ...rec } = user;
     if (!good) return J({ error: "Kata sandi lama salah." }, 400);
     await rlClear(env, ak);
-    const salt = rand(16);
-    rec.salt = toB64(salt);
-    rec.hash = toB64(await pbkdf2(next, salt));
-    rec.pv = toB64u(rand(9));         // sesi di perangkat lain otomatis keluar
+    const salt = randBytes(16);
+    rec.salt = b64(salt);
+    rec.hash = b64(await pbkdf2(next, salt));
+    rec.pv = b64u(randBytes(9));         // sesi di perangkat lain otomatis keluar
     rec.fails = 0; rec.lockUntil = 0; rec.mustChange = false; rec.updatedAt = new Date().toISOString();
     await putUser(env, user.clubId, user.username, rec);
     await audit(env, user.clubId, user.name, "pelatih", "ganti_sandi", {});
@@ -521,10 +482,10 @@ export async function onRequestPost({ request, env }) {
     if (!Array.isArray(u.units)) u.units = [];
     if (typeof body.coachId === "string" && body.coachId.trim()) u.coachId = clip(body.coachId, 60).trim();   // tautan tetap ke data pelatih (tidak putus saat nama diganti)
     if (password) {
-      const salt = rand(16);
-      u.salt = toB64(salt);
-      u.hash = toB64(await pbkdf2(password, salt));
-      u.pv = toB64u(rand(9));          // mengganti ini membuat semua sesi lama otomatis keluar
+      const salt = randBytes(16);
+      u.salt = b64(salt);
+      u.hash = b64(await pbkdf2(password, salt));
+      u.pv = b64u(randBytes(9));          // mengganti ini membuat semua sesi lama otomatis keluar
       u.fails = 0; u.lockUntil = 0;
       await rlClear(env, acctKey(clubId, username));   // sandi baru dari admin: buka kunci percobaan akun ini
       u.mustChange = true;             // sandi dari admin -> pelatih wajib menggantinya saat pertama masuk
@@ -565,11 +526,11 @@ export async function onRequestPost({ request, env }) {
       }
       if (exists || !username) { skipped.push(name); continue; }
       let password = "";
-      do password = Array.from(rand(10), b => AL[b % AL.length]).join(""); while (pwProblem(password, ""));
-      const salt = rand(16);
+      do password = Array.from(randBytes(10), b => AL[b % AL.length]).join(""); while (pwProblem(password, ""));
+      const salt = randBytes(16);
       await putUser(env, clubId, username, {
         username, name, role: "pelatih", active: true, perm: { absen: false, nilai: false },
-        salt: toB64(salt), hash: toB64(await pbkdf2(password, salt)), pv: toB64u(rand(9)),
+        salt: b64(salt), hash: b64(await pbkdf2(password, salt)), pv: b64u(randBytes(9)),
         fails: 0, lockUntil: 0, mustChange: true,
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString()
       });
@@ -592,7 +553,7 @@ export async function onRequestPost({ request, env }) {
     u.pending = false; u.active = true;
     if (body.perm && typeof body.perm === "object") u.perm = { absen: !!body.perm.absen, nilai: !!body.perm.nilai };
     if (Array.isArray(body.units)) u.units = [...new Set(body.units.map(x => clip(x, 40).trim()).filter(Boolean))].slice(0, 10);
-    u.pv = toB64u(rand(9)); u.updatedAt = new Date().toISOString();
+    u.pv = b64u(randBytes(9)); u.updatedAt = new Date().toISOString();
     await putUser(env, clubId, username, u);
     await audit(env, clubId, own.who, "owner", "akun_setuju", { username, perm: u.perm, units: u.units });
     return J({ ok: true });
@@ -603,7 +564,7 @@ export async function onRequestPost({ request, env }) {
     const u = await getUser(env, clubId, username);
     if (!u) return J({ error: "Akun tidak ditemukan." }, 404);
     u.active = !!body.active;
-    u.pv = toB64u(rand(9));            // putus sesi yang sedang berjalan
+    u.pv = b64u(randBytes(9));            // putus sesi yang sedang berjalan
     await putUser(env, clubId, username, u);
     await audit(env, clubId, own.who, "owner", "akun_aktif", { username, active: u.active });
     return J({ ok: true });

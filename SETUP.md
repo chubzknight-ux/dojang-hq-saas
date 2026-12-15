@@ -43,6 +43,7 @@ Setelah mengubah variabel, deploy ulang.
 - **Absensi murid 2 unit**: pilih unitnya dulu, lalu centang. Centang dicatat untuk unit itu saja (`attendance.ids[murid]` = nama unit; `true` = centang lama, unitnya diperkirakan dari murid lain dan jadwal hari itu). Tombol × di rekap satu unit hanya menghapus sesi unit itu; di Semua unit menghapus seluruh tanggal.
 - **Unduh Excel** (menu Data, hanya Admin klub): semua data klub dalam satu file .xlsx, termasuk lembar Portal Orang Tua berisi link tiap murid dan kata sandinya (nama anak). File cadangan .json tetap ada khusus untuk Impor / pemulihan data.
 - **Tanggal lahir** murid (opsional): usia dihitung otomatis. **Riwayat sabuk** dicatat saat lulus ujian atau sabuk dinaikkan.
+- **Ulang tahun murid** (Dashboard): kartu 🎂 berisi murid aktif yang berulang tahun 7 hari ke depan (dari tanggal lahir). Di hari H, admin klub bisa menekan **Kirim ucapan via WA** ke nomor orang tua; pelatih melihat daftarnya tanpa nomor WA. Lahir 29 Februari dirayakan 28 Februari di tahun biasa.
 - **Unit sekolah & kelas murid** (menu Jadwal & Unit): centang "Unit sekolah" pada unit yang ada di sekolah, misalnya ekskul SD. Form murid lalu punya isian **Kelas di sekolah** (mis. `5A`, `IV-B`, `XI IPA 1`). Kelas tampil sebagai label dan bisa dipakai untuk menyaring daftar Murid, Absensi, dan Penilaian. Tombol **Naik kelas** menaikkan semua murid unit itu satu kelas, dan murid di kelas tertinggi (diatur per unit, bawaan 6) menjadi "Lulus". Kalau salah tekan, pakai **Batalkan naik kelas**.
 - **Murid di 2 unit**: di form murid, centang "Ikut latihan juga di unit lain". Murid itu tampil di Absensi & Penilaian kedua unit, dan pelatih kedua unit bisa melihatnya. Iuran, Portal Orang Tua, dan Ringkasan bulanan tetap mengikuti unit utama, jadi muridnya tidak terhitung dua kali.
 - **Latihan TC** (menu Latihan TC): buat program sesi tambahan, misalnya persiapan kejuaraan, lalu pilih pesertanya dari unit mana saja. Absensi TC dicatat terpisah, sehingga persentase kehadiran latihan rutin tidak berubah. Pelatih yang punya izin absensi bisa mengabsen peserta TC dari unitnya sendiri. Orang tua melihat jadwal dan jumlah kehadiran TC anaknya di Portal.
@@ -75,6 +76,10 @@ Setelah mengubah variabel, deploy ulang.
 - Update aplikasi dari Panel Super Admin hanya menerima path file relatif biasa (tanpa `..`).
 - Setelah update ini semua sesi Super Admin perlu masuk ulang sekali (format token berubah).
 - Untuk pengamanan Super Admin yang lebih kuat, pasang Cloudflare Access (Zero Trust → Access → Applications → Self-hosted, domain aplikasi, policy Allow untuk email Anda, login One-time PIN). Gratis sampai 50 pengguna.
+
+## 🩺 Kesehatan sistem & pemantauan
+- `GET /api/health` tanpa login membalas `{ ok, db, time }`: **200** bila aplikasi dan database jalan, **503** bila database tidak bisa dibaca. Pasang alamat ini di pemantau uptime (UptimeRobot, Better Stack, dll.). Balasan publik tidak menyebut pengaturan apa pun.
+- Panel Super Admin → kartu **Kesehatan sistem** memeriksa pengaturan Cloudflare: binding `DB`, `TOKEN_SECRET` (32+ karakter), `SUPERADMIN_PIN` (12+ karakter), `DISABLE_LEGACY_AUTH`, dan AI (video & chatbot). Hanya ada/tidaknya yang ditampilkan, tidak pernah nilainya. Cek kartu ini setiap selesai mengubah variabel dan deploy ulang.
 
 ## Catatan
 - Data tersimpan di D1, sinkron antar HP, dan diperbarui otomatis (lebih jarang saat aplikasi tidak dipakai, berhenti saat tab tertutup).
@@ -123,6 +128,7 @@ Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
 | `css/app.css` | Gaya utama |
 | `js/app-core.js` | Inti: bahasa, sabuk, logo, fungsi bantu, halaman Panduan & Bayar langganan |
 | `js/app-admin.js` | Aplikasi admin klub, pelatih (login), dan Super Admin |
+| `js/app-video.js` | Analisa Video (pose AI di perangkat, kamera live) dan halaman Log Teknis Super Admin. Baru dimuat saat menunya dibuka |
 | `js/app-portal.js` | Portal Orang Tua (`?portal=`) |
 | `js/app-profil-pelatih.js` | Profil & ulasan publik pelatih (`?profil_pelatih=`) |
 | `js/app-pelatih-publik.js` | Tampilan pelatih lama tanpa login (`?pelatih=1`) |
@@ -132,14 +138,30 @@ Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
 | `jurus.html` + `js/jurus-app.js` | Tebak Jurus |
 | `beranda.html` + `js/beranda.js` | Halaman depan |
 
-`index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin). **Setiap mengubah berkas di `css/` atau `js/`, naikkan angka `?v=` di `index.html`** (dan angka versi `appVer` di bagian bawah) supaya HP langsung memakai versi baru. Service worker (`sw.js`) mengambil `js/` dan `css/` dari jaringan dulu, dengan salinan untuk dipakai saat offline.
+`index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin, dan admin baru mengunduh `app-video.js` saat membuka Analisa Video). Bagian yang jarang dipakai (`app-video.js`, `excel.js`, `cetak.js`, `pdf.js`) dimuat lewat `loadPart()` di `app-admin.js`.
+
+**Setiap mengubah berkas di `css/` atau `js/`, jalankan `node tools/versi.mjs`** (atau `npm run versi`). Alat ini mengisi `?v=` di semua rujukan `/js/*.js` dan `/css/*.css` dengan hash isi berkasnya, jadi HP langsung memakai versi baru. Tes `tests/versi.test.js` gagal bila ada versi yang usang. Naikkan juga angka `appVer` di bagian bawah `index.html` dan `CACHE` di `sw.js` untuk rilis besar (dipakai menu Update App). Service worker (`sw.js`) mengambil `js/` dan `css/` dari jaringan dulu, dengan salinan untuk dipakai saat offline.
+
+### Kode server (`functions/api/`)
+Berkas berawalan `_` bukan rute API:
+| Berkas | Isi |
+|---|---|
+| `_util.js` | Fungsi bantu murni: base64, PBKDF2, perbandingan waktu-konstan, token HMAC (`signToken` / `readToken`), tanggal WIB, `clip`, cek klub aktif |
+| `_auth.js` | Login admin & Super Admin, token admin, penyimpanan data per klub (`getDoc` / `putDoc` / `clubRows`), pembatas percobaan |
+| `_billing.js` | Paket, harga, tagihan |
+| `_libur.js` | Hitungan libur, cuti, iuran, kehadiran (sama persis dengan klien, diuji berpasangan) |
+| `_llm.js`, `_help.js` | Chatbot Tanya Dojang |
+
+Pakai fungsi dari `_util.js`, jangan menyalin ulang helper ke berkas endpoint.
 
 ## 🧪 Menjalankan test
-Test memakai API asli dengan database SQLite di memori (tanpa Cloudflare, tanpa internet). Butuh Node 22.5+.
+Test memakai API asli dengan database SQLite di memori (tanpa Cloudflare, tanpa internet). Butuh Node 22.5+. Tidak ada dependensi yang perlu dipasang.
 
 ```bash
-node --test                                   # semua test (±60 test, kurang dari 2 detik)
+npm test                                      # semua test (±165 test, sekitar 5 detik) = node --test
 node --test tests/tenant-isolation.test.js    # hanya test isolasi antar klub
+npm run test:ui                               # tes asap UI di Chromium (butuh: npm i --no-save playwright)
+npm run dev                                   # jalankan aplikasi di http://localhost:8788 (data contoh, user garuda / demo1234)
 ```
 
 Yang diuji `tenant-isolation.test.js`: klub A tidak bisa melihat/menimpa/mengubah/menghapus data klub B; `clubId` palsu di body diabaikan; dua klub menyimpan id murid yang sama bersamaan (hanya satu menang); koleksi internal tidak bisa ditulis lewat API umum; endpoint Super Admin menolak admin klub; daftar klub tidak bocor; 30 percobaan login paralel hanya 10 yang diproses; token batal bila PIN diganti; klub kedaluwarsa ditolak; dan `DISABLE_LEGACY_AUTH`.

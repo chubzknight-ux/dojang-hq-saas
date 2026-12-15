@@ -1,3 +1,5 @@
+import { b64, unb64, b64u, randBytes, sameStr, pbkdf2, sha256, hmac, signToken, readToken, clubState, ipOf } from "./_util.js";
+
 export const J = (d, s = 200) =>
   new Response(JSON.stringify(d), {
     status: s,
@@ -40,44 +42,27 @@ export const rlClear = (env, id) => env.DB.prepare("DELETE FROM docs WHERE coll=
 // ===== PIN admin: hash + token =====
 // PIN admin klub disimpan sebagai hash PBKDF2 ("p1$salt$hash"), bukan teks asli. PIN lama (teks) otomatis di-hash saat admin berhasil masuk.
 // Setelah masuk, aplikasi memakai token bertanda tangan (X-Dojang-Admin-Token) sehingga PIN tidak disimpan di HP dan tidak dikirim di tiap permintaan.
-const enc = new TextEncoder();
-const b64 = u8 => { let s = ""; u8.forEach(b => (s += String.fromCharCode(b))); return btoa(s); };
-const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-const b64u = u8 => b64(u8).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const unb64u = s => unb64(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
-const eq = (a, b) => { a = String(a); b = String(b); if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; };
-const ADMIN_ITER = 100000; // batas maksimum PBKDF2 di Cloudflare Workers
 const ADMIN_TOKEN_MS = { club: 7 * 864e5, superadmin: 12 * 36e5 };
 
-async function pbkdf2(pin, salt) {
-  const k = await crypto.subtle.importKey("raw", enc.encode(pin), "PBKDF2", false, ["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: ADMIN_ITER }, k, 256));
-}
 export async function hashPin(pin) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const salt = randBytes(16);
   return "p1$" + b64(salt) + "$" + b64(await pbkdf2(String(pin), salt));
 }
 async function verifyPin(stored, pin) {
   const [v, salt, hash] = String(stored).split("$");
   if (v !== "p1" || !salt || !hash) return false;
-  return eq(b64(await pbkdf2(String(pin), unb64(salt))), hash);
+  return sameStr(b64(await pbkdf2(String(pin), unb64(salt))), hash);
 }
-const sha10 = async s => b64u(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))).slice(0, 10);
-const hmacKey = env => crypto.subtle.importKey("raw", enc.encode(String(env.TOKEN_SECRET)), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+const sha10 = async s => b64u(await sha256(s)).slice(0, 10);
+const adminKey = env => String(env.TOKEN_SECRET);
 // Versi PIN di dalam token: bila PIN diganti, token lama otomatis tidak berlaku
 const clubPv = c => sha10("c|" + (c.adminPinHash || c.adminPin || ""));
 // Super Admin tidak punya hash tersimpan, jadi versinya dibuat dengan HMAC (kunci TOKEN_SECRET), bukan hash biasa dari PIN:
 // isi token bisa dibaca siapa pun yang memegangnya, dan hash biasa dari PIN bisa ditebak offline sampai ketemu PIN-nya.
-const saPv = async env => {
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode("sa-pv|" + String(env.SUPERADMIN_PIN || env.DOJANG_PIN || ""))));
-  return b64u(sig).slice(0, 16);
-};
+const saPv = async env => b64u(await hmac(adminKey(env), "sa-pv|" + String(env.SUPERADMIN_PIN || env.DOJANG_PIN || ""))).slice(0, 16);
 
-export async function makeAdminToken(env, role, user, clubId, pv) {
-  const payload = b64u(enc.encode(JSON.stringify({ r: role, u: user, c: clubId || "", pv, ex: Date.now() + ADMIN_TOKEN_MS[role] })));
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", await hmacKey(env), enc.encode(payload)));
-  return payload + "." + b64u(sig);
-}
+export const makeAdminToken = (env, role, user, clubId, pv) =>
+  signToken(adminKey(env), { r: role, u: user, c: clubId || "", pv, ex: Date.now() + ADMIN_TOKEN_MS[role] });
 // Gambar (logo, QRIS) hanya diterima sebagai data URI base64 gambar biasa. Teks lain di atribut src bisa menjalankan skrip
 // di browser orang lain (mis. logo nakal dari satu klub yang terbuka di layar Super Admin atau orang tua).
 export const safeImg = (u, max = 600000) =>
@@ -87,11 +72,9 @@ export const stripSecrets = c => { if (!c) return c; const { adminPin, adminPinH
 
 // Klub tidak aktif (ditangguhkan / kedaluwarsa)? Kembalikan pesan galat, atau null bila aktif.
 function clubBlocked(c) {
-  if (c.status === "suspended") return "Akun dojang sedang dinonaktifkan sementara. Hubungi penyedia sistem Dojang HQ.";
-  if (c.expiresAt) {
-    const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-    if (String(c.expiresAt) < today) return "Masa aktif langganan Dojang HQ telah berakhir pada " + c.expiresAt + ". Silakan perpanjang lisensi.";
-  }
+  const st = clubState(c);
+  if (st === "suspended") return "Akun dojang sedang dinonaktifkan sementara. Hubungi penyedia sistem Dojang HQ.";
+  if (st === "expired") return "Masa aktif langganan Dojang HQ telah berakhir pada " + c.expiresAt + ". Silakan perpanjang lisensi.";
   return null;
 }
 
@@ -107,13 +90,10 @@ async function superadminCtx(env, targetClub) {
 // Masuk dengan token admin
 async function tokenAuth(env, token, targetClub) {
   const expired = { ok: false, status: 401, error: "Sesi berakhir. Silakan masuk lagi." };
-  const i = token.indexOf(".");
-  if (i < 1 || !env.TOKEN_SECRET) return expired;
+  if (!env.TOKEN_SECRET) return expired;
   try {
-    const payload = token.slice(0, i);
-    if (!(await crypto.subtle.verify("HMAC", await hmacKey(env), unb64u(token.slice(i + 1)), enc.encode(payload)))) return expired;
-    const p = JSON.parse(new TextDecoder().decode(unb64u(payload)));
-    if (!p.ex || p.ex < Date.now()) return expired;
+    const p = await readToken(adminKey(env), token);
+    if (!p || !p.ex || p.ex < Date.now()) return expired;
     if (p.r === "superadmin") {
       const saPin = String(env.SUPERADMIN_PIN || env.DOJANG_PIN || "").trim();
       if (!saPin || p.pv !== (await saPv(env))) return expired;
@@ -135,7 +115,7 @@ export async function passwordAuth(env, req, user, pin, targetClub) {
   // Tidak ada PIN bawaan: Super Admin baru aktif setelah SUPERADMIN_PIN diisi di Cloudflare (disarankan kalimat sandi panjang)
   const saPin = String(env.SUPERADMIN_PIN || env.DOJANG_PIN || "").trim();
 
-  const ip = req.headers.get("CF-Connecting-IP") || "unknown";
+  const ip = ipOf(req);
   const rlKey = "adm:" + ip, rlUser = "admu:" + user.slice(0, 60);
   const RL_WIN = 15 * 60000, RL_MAX = 10, RL_USER_MAX = 20;
   // Setiap percobaan dihitung DULU secara atomik: 10x / 15 menit per IP, dan 20x / 15 menit per username
@@ -149,7 +129,7 @@ export async function passwordAuth(env, req, user, pin, targetClub) {
   const fail = async (status, error) => ({ ok: false, status, error });
   const okRl = async () => { if (user && pin) { await rlClear(env, rlKey); await rlClear(env, rlUser); } };
 
-  if (user && pin && saPin && user === saUser && eq(pin, saPin)) {
+  if (user && pin && saPin && user === saUser && sameStr(pin, saPin)) {
     await okRl();
     return { ...(await superadminCtx(env, targetClub)), tokenInfo: { role: "superadmin", user: saUser, clubId: "", pv: await saPv(env) } };
   }
@@ -165,7 +145,7 @@ export async function passwordAuth(env, req, user, pin, targetClub) {
     if (cUser !== user) continue;
     let good = false;
     if (c.adminPinHash) good = await verifyPin(c.adminPinHash, pin);
-    else if (c.adminPin && eq(String(c.adminPin).trim(), pin)) {
+    else if (c.adminPin && sameStr(String(c.adminPin).trim(), pin)) {
       good = true;
       // PIN lama masih teks: ubah jadi hash sekarang
       const { adminPin, ...rest } = c;

@@ -5,10 +5,9 @@
 // Pembayaran saat ini lewat transfer bank / QRIS statis yang DIVERIFIKASI MANUAL oleh Super Admin (tanpa payment gateway).
 
 import { safeImg } from "./_auth.js";
+import { clip, wibToday, randBytes } from "./_util.js";
 
-const enc = new TextEncoder();
-export const wibToday = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
-export const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
+export { clip, wibToday };
 export const DURATIONS = [1, 3, 6, 12];
 
 export function addMonths(ymd, n) {
@@ -119,7 +118,5 @@ export const publicInvoice = inv => inv && ({
 });
 
 export const randId = n => {
-  const a = crypto.getRandomValues(new Uint8Array(n));
-  return Array.from(a, b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+  return Array.from(randBytes(n), b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
 };
-export { enc };
