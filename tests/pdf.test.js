@@ -33,6 +33,16 @@ test("gambar yang sama tetap ada di PDF kedua", async () => {
   }
 });
 
+test("pratinjau SVG: jumlah halaman sama, teks & warna aman", () => {
+  const d = pdfNew();
+  d.page();
+  d.text(10, 20, '<b>"A"&', 10, { c: '"><script>' });
+  d.page();
+  const v = d.svg();
+  assert.equal(v.length, d.count);
+  assert.ok(v[0].includes("&lt;b&gt;&quot;A&quot;&amp;</text>") && v[0].includes('fill="#999999"') && !v[0].includes("<script"));
+});
+
 test("pemenggalan baris tidak melebihi lebar dan tidak menghilangkan huruf", () => {
   const d = pdfNew(), t = "Tendangan semakin tinggi Supercalifragilisticexpialidocious\nbaris dua";
   const l = d.wrap(t, 60, 10, false);

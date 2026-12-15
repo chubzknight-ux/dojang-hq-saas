@@ -1,7 +1,7 @@
-// Dojang HQ — laporan murid sebagai file PDF, dibuat langsung di HP tanpa pustaka luar.
-// Alasan: di iPhone, aplikasi yang dibuka dari Home Screen tidak menjalankan window.print(), jadi tombol cetak tidak berbuat apa-apa.
-// File PDF dibagikan lewat menu Bagikan (Print, Simpan ke File, WhatsApp). Isi dan angkanya dari ctkData() di js/cetak.js.
-// Bagian 1: pembuat PDF (murni, diuji di tests/pdf.test.js). Bagian 2: tata letak laporan.
+// Dojang HQ — tata letak laporan murid. Digambar sekali, hasilnya dua: halaman SVG untuk pratinjau / cetak dan file PDF.
+// Jadi yang terlihat di layar sama persis dengan yang tercetak. PDF dibuat sendiri karena di iPhone aplikasi Home Screen
+// tidak menjalankan window.print(). Isi dan angkanya dari ctkData() di js/cetak.js.
+// Bagian 1: kanvas PDF + SVG (murni, diuji di tests/pdf.test.js). Bagian 2: tata letak laporan.
 
 // ==PDF-START==
 const pdfNew = (() => {
@@ -26,7 +26,7 @@ const pdfNew = (() => {
   const clean = (s) =>
     String(s == null ? "" : s)
       .normalize("NFC")
-      .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{E0020}-\u{E007F}‍️⃣]/gu, "")
+      .replace(/ ?[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{E0020}-\u{E007F}‍️⃣]/gu, "")
       .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f​‎‏﻿]/g, "")
       .replace(/[\t  -  ]/g, " ");
   const N = (v) => String(Math.round(v * 100) / 100);
@@ -35,6 +35,8 @@ const pdfNew = (() => {
     const x = m ? (m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1]) : "999999";
     return [0, 2, 4].map((i) => N(parseInt(x.slice(i, i + 2), 16) / 255)).join(" ");
   };
+  const hex = (h) => (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(h || "").trim()) ? String(h).trim() : "#999999");
+  const xml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const bytes = (s) => {
     const u = new Uint8Array(s.length);
     for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
@@ -44,9 +46,11 @@ const pdfNew = (() => {
   return ({ title = "", canvasText = null } = {}) => {
     const H = 841.89,
       pages = [],
+      views = [],
       images = [],
       cache = new Map();
-    let out = null;
+    let out = null,
+      view = null;
     const pic = (s, b, c) => {
       const k = (b ? "b" : "n") + c + s;
       if (!cache.has(k)) {
@@ -73,6 +77,7 @@ const pdfNew = (() => {
       width,
       page() {
         pages.push((out = []));
+        views.push((view = []));
       },
       text(x, y, s, size, { b = false, c = "#14182b", al = "l" } = {}) {
         s = clean(s).trim();
@@ -81,6 +86,8 @@ const pdfNew = (() => {
           e = enc(s);
         if (al === "r") x -= w;
         if (al === "c") x -= w / 2;
+        // textLength: lebar huruf di layar disamakan dengan lebar di PDF
+        view.push(`<text x="${N(x)}" y="${N(y)}" font-size="${N(size)}"${b ? ' font-weight="700"' : ""} fill="${hex(c)}" textLength="${N(w)}" lengthAdjust="spacingAndGlyphs">${xml(s)}</text>`);
         if (e === null) {
           const g = pic(s, b, c);
           if (g) out.push(`q ${N(g.w * size)} 0 0 ${N(1.4 * size)} ${N(x)} ${N(H - y - 0.4 * size)} cm /I${g.i} Do Q`);
@@ -112,13 +119,16 @@ const pdfNew = (() => {
         return lines;
       },
       line(x1, y1, x2, y2, c = "#c9cede", w = 0.75) {
+        view.push(`<path d="M${N(x1)} ${N(y1)}L${N(x2)} ${N(y2)}" stroke="${hex(c)}" stroke-width="${N(w)}"/>`);
         out.push(`${rgb(c)} RG ${N(w)} w ${N(x1)} ${N(H - y1)} m ${N(x2)} ${N(H - y2)} l S`);
       },
       rect(x, y, w, h, { f = "", s = "", lw = 0.75 } = {}) {
         if (w <= 0) return;
+        view.push(`<rect x="${N(x)}" y="${N(y)}" width="${N(w)}" height="${N(h)}" fill="${f ? hex(f) : "none"}"${s ? ` stroke="${hex(s)}" stroke-width="${N(lw)}"` : ""}/>`);
         out.push(`${f ? rgb(f) + " rg " : ""}${s ? rgb(s) + " RG " + N(lw) + " w " : ""}${N(x)} ${N(H - y - h)} ${N(w)} ${N(h)} re ${f && s ? "B" : f ? "f" : "S"}`);
       },
       poly(pts, { f = "", s = "", lw = 1, dash = "" } = {}) {
+        view.push(`<polygon points="${pts.map(([x, y]) => N(x) + "," + N(y)).join(" ")}" fill="${f ? hex(f) : "none"}" stroke="${s ? hex(s) : "none"}" stroke-width="${N(lw)}" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ""}/>`);
         out.push(
           `q 1 j ${dash ? "[" + dash + "] 0 d " : ""}${f ? rgb(f) + " rg " : ""}${s ? rgb(s) + " RG " + N(lw) + " w " : ""}${pts.map(([x, y], i) => `${N(x)} ${N(H - y)} ${i ? "l" : "m"}`).join(" ")} ${f && s ? "b" : f ? "f" : "s"} Q`,
         );
@@ -127,12 +137,14 @@ const pdfNew = (() => {
         const k = 0.5523 * r,
           Y = H - y,
           p = (...a) => a.map(N).join(" ");
+        view.push(`<circle cx="${N(x)}" cy="${N(y)}" r="${N(r)}" fill="${hex(f)}" stroke="#ffffff"/>`);
         out.push(
           `${rgb(f)} rg 1 1 1 RG 1 w ${p(x + r, Y)} m ${p(x + r, Y + k, x + k, Y + r, x, Y + r)} c ${p(x - k, Y + r, x - r, Y + k, x - r, Y)} c ${p(x - r, Y - k, x - k, Y - r, x, Y - r)} c ${p(x + k, Y - r, x + r, Y - k, x + r, Y)} c b`,
         );
       },
-      // g: { data: Uint8Array JPEG, pw, ph }
+      // g: { data: Uint8Array JPEG, pw, ph, url: gambar yang sama untuk pratinjau }
       image(g, x, y, w, h) {
+        if (g.url) view.push(`<image href="${xml(g.url)}" x="${N(x)}" y="${N(y)}" width="${N(w)}" height="${N(h)}"/>`);
         let i = images.indexOf(g); // logo yang sama dipakai di beberapa PDF, jadi nomornya dicari per file
         if (i < 0) i = images.push(g) - 1;
         out.push(`q ${N(w)} 0 0 ${N(h)} ${N(x)} ${N(H - y - h)} cm /I${i} Do Q`);
@@ -140,6 +152,7 @@ const pdfNew = (() => {
       get count() {
         return pages.length;
       },
+      svg: () => views.map((v) => `<svg viewBox="0 0 595.28 841.89" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica,Arial,sans-serif">${v.join("")}</svg>`),
       blob() {
         const parts = [],
           at = [];
@@ -188,10 +201,11 @@ const pdfNew = (() => {
 // ==PDF-END==
 
 const pdfJpeg = (cv) => {
-  const b = atob(cv.toDataURL("image/jpeg", 0.92).split(",")[1]),
+  const url = cv.toDataURL("image/jpeg", 0.92),
+    b = atob(url.split(",")[1]),
     u = new Uint8Array(b.length);
   for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
-  return { data: u, pw: cv.width, ph: cv.height };
+  return { data: u, pw: cv.width, ph: cv.height, url };
 };
 // huruf di luar Latin (nama Mandarin / Korea) digambar dengan huruf bawaan HP
 function pdfCanvasText(s, b, c) {
@@ -212,7 +226,7 @@ function pdfCanvasText(s, b, c) {
 // logo disiapkan saat layar cetak dibuka, supaya saat tombol ditekan PDF langsung jadi (menu Bagikan iPhone menolak bila menunggu lama)
 let pdfLogo = null,
   pdfLogoSrc = null;
-function siapkanLogoPdf() {
+function siapkanLogoPdf(selesai) {
   const src = getLogoUri() || "";
   if (src === pdfLogoSrc) return;
   pdfLogoSrc = src;
@@ -230,7 +244,9 @@ function siapkanLogoPdf() {
       g.fillStyle = "#fff";
       g.fillRect(0, 0, 240, 240);
       g.drawImage(im, (240 - w * k) / 2, (240 - h * k) / 2, w * k, h * k);
-      if (src === pdfLogoSrc) pdfLogo = pdfJpeg(cv);
+      if (src !== pdfLogoSrc) return;
+      pdfLogo = pdfJpeg(cv);
+      selesai();
     } catch (e) {
       console.warn("logo pdf", e); // laporan tetap dibuat tanpa logo
     }
@@ -258,6 +274,16 @@ function pdfHead(d, u, title, ms) {
   y = Math.max(y + 10, PDF_M + 50);
   d.line(PDF_M, y, R, y, PDF_N, 2);
   return y;
+}
+// warna sabuk di aplikasi: "#hex" atau gradasi "90deg,#a 0 38%,#b 38% 62%,#a 62%" untuk sabuk strip
+function pdfSabuk(d, x, y, w, h, css) {
+  const st = [...String(css).matchAll(/(#[0-9a-f]{6}|#[0-9a-f]{3})(?:\s+(\d+)%?)?(?:\s+(\d+)%)?/gi)];
+  st.forEach((m) => {
+    const a = +(m[2] || 0) / 100,
+      b = +(m[3] || 100) / 100;
+    d.rect(x + w * a, y, w * (b - a), h, { f: m[1] });
+  });
+  d.rect(x, y, w, h, { s: "#6b7280", lw: 0.6 });
 }
 function pdfRadar(d, s, cx, cy, r) {
   const ks = Object.keys(s.sk).length >= 3 ? Object.keys(s.sk) : SK,
@@ -304,7 +330,7 @@ function pdfMurid(d, s, v, u, ms) {
       w = w1 + (c ? 25 : 0) + d.width(t, 10.5, true);
     if (x > L && x + w > R) ((x = L), (y += 15));
     d.text(x, y, k + ":", 10.5, { c: PDF_G });
-    if (c) d.rect(x + w1, y - 7, 20, 7, { f: c, s: "#6b7280", lw: 0.6 });
+    if (c) pdfSabuk(d, x + w1, y - 7, 20, 7, c);
     d.text(x + w1 + (c ? 25 : 0), y, t, 10.5, { b: true });
     x += w + 17;
   });
@@ -370,7 +396,12 @@ function pdfMurid(d, s, v, u, ms) {
     });
     y += 6;
   });
-  if (!notes.length) y += 36;
+  // belum ada catatan: garis kosong untuk ditulis tangan
+  if (!notes.length)
+    for (let i = 0; i < 3; i++) {
+      d.line(L, y + 8, R, y + 8, "#dcdfe8", 0.6);
+      y += 22;
+    }
   y += 18;
   need(66);
   const sw = (R - L - 50) / 2;
@@ -426,11 +457,10 @@ function pdfRekap(d, list, data, u, ms) {
   });
   d.text(L, y + 15, T("Nilai = rata-rata semua penilaian sampai ", "Scores = average of all evaluations up to ") + fmtBulan(ms[ms.length - 1]) + T(", skala 1–5. Hadir dihitung untuk periode di atas.", ", scale 1–5. Attendance covers the period above."), 8.5, { c: PDF_G });
 }
-// Semua halaman yang sedang tampil di layar cetak -> File PDF
-function laporanPdf({ list, data, unit, ms, rekap }, title) {
+// isi: { list, data, unit, ms, rekap: halaman rekap unit, murid: halaman per murid }
+function laporanPdf({ list, data, unit, ms, rekap, murid }, title) {
   const d = pdfNew({ title, canvasText: pdfCanvasText });
   if (rekap) pdfRekap(d, list, data, unit, ms);
-  list.forEach((s) => pdfMurid(d, s, data.get(s.id), unit, ms));
-  const name = (title.normalize("NFKD").replace(/[^A-Za-z0-9 ._-]+/g, " ").replace(/\s+/g, " ").trim() || "Laporan") + ".pdf";
-  return new File([d.blob()], name, { type: "application/pdf" });
+  if (murid) list.forEach((s) => pdfMurid(d, s, data.get(s.id), unit, ms));
+  return d;
 }
