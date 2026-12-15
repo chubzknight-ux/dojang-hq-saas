@@ -1,6 +1,6 @@
-import { J, cleanSlug, clubRows, putDoc, getDoc } from "./_auth.js";
+import { J, cleanSlug, clubRows, putDoc, getDoc, ensureSchema, revTag, notModified, jsonTagged } from "./_auth.js";
 import { clip, hex, sha256, validId } from "./_util.js";
-import { userFromToken, ownerOf, cleanEvalDoc, jsonEtag, unitScope, scopeOf, audit, loadClub, clubInfo, hitLimit, ageOf } from "./staff.js";
+import { userFromToken, ownerOf, cleanEvalDoc, unitScope, scopeOf, audit, loadClub, clubInfo, hitLimit, ageOf } from "./staff.js";
 import { tokenData } from "./portal.js";
 
 const isCoachEval = (id, d) => (d && d.type === "coach_eval") || String(id).startsWith("coach_eval__");
@@ -24,9 +24,6 @@ export async function onRequestGet({ env, request }) {
     if (!user) return J({ error: "unauthorized" }, 401);
   }
 
-  // Nomor WA pelatih hanya dikirim kepada orang tua yang sudah membuka portal dengan nama anak (header X-Portal-Token yang sah).
-  const ptok = request.headers.get("X-Portal-Token");
-  const pdat = !user && ptok ? await tokenData(env, ptok) : null;
 
   let clubId = user ? user.clubId : cleanSlug(new URL(request.url).searchParams.get("club") || "");
   if (!clubId) {
@@ -38,12 +35,21 @@ export async function onRequestGet({ env, request }) {
     else return J({ needsClub: true });
   }
 
-  // token orang tua hanya membuka nomor WA pelatih di klub anaknya sendiri, bukan klub lain
-  const parentOk = !!pdat && !!clubId && pdat.club === clubId;
+  // Nomor WA pelatih hanya dikirim kepada orang tua yang sudah membuka portal dengan nama anak (X-Portal-Token yang sah),
+  // dan hanya untuk klub anaknya sendiri, bukan klub lain
+  const parentOk = !user && !!clubId && !!(await parentToken(env, request, clubId));
   const c = user ? { club: user._club } : await loadClub(env, clubId);
   if (c.error) return J({ error: c.error }, c.status || 404);
 
-  const rows = await clubRows(env, clubId, ["students", "evaluations", "classes", "coaches", "units"]);
+  // Halaman ini dibuka siapa saja dan dimuat ulang berkala oleh Portal Orang Tua: bila data klub belum berubah,
+  // balas 304 hanya dengan membaca data klub + nomor revisinya.
+  const who = user ? [user.username, user.name, user.perm, user.units, !!user.mustChange] : parentOk ? "ortu" : "publik";
+  const { tag, hit } = await revTag(env, request, clubId, ["coach", who, c.club]);
+  if (hit) return notModified(tag);
+
+  // Tanpa login: data murid tidak dibaca sama sekali, dan dari penilaian hanya ulasan orang tua untuk pelatih.
+  const rows = user ? await clubRows(env, clubId, ["students", "evaluations", "classes", "coaches", "units"])
+    : [...await clubRows(env, clubId, ["classes", "coaches", "units"]), ...await publicReviews(env, clubId)];
   const scope = user ? unitScope(user, rows.filter(r => r.coll === "students").map(r => ({ id: r.id, data: r.d }))) : null;
   const uk = x => String(x == null ? "" : x).trim().toLowerCase();
   const students = [], evaluations = [], classes = [], coaches = [], units = [];
@@ -71,11 +77,26 @@ export async function onRequestGet({ env, request }) {
   }
 
   const out = { club: await clubInfo(env, c.club), students, evaluations, classes, coaches, units, waHidden: !user && !parentOk };
-  if (user) {
-    out.user = { name: user.name, username: user.username, perm: { absen: !!(user.perm && user.perm.absen), nilai: !!(user.perm && user.perm.nilai) }, units: Array.isArray(user.units) ? user.units : [], mustChange: !!user.mustChange };
-    return jsonEtag(request, out);
-  }
-  return J(out);
+  if (user) out.user = { name: user.name, username: user.username, perm: { absen: !!(user.perm && user.perm.absen), nilai: !!(user.perm && user.perm.nilai) }, units: Array.isArray(user.units) ? user.units : [], mustChange: !!user.mustChange };
+  return jsonTagged(out, tag);
+}
+// Ulasan orang tua untuk pelatih saja (bukan lembar penilaian murid), disaring di database
+async function publicReviews(env, clubId) {
+  await ensureSchema(env);
+  const rs = await env.DB.prepare(
+    "SELECT id,data FROM docs WHERE json_extract(data,'$.clubId')=? AND coll='evaluations' AND (json_extract(data,'$.type')='coach_eval' OR id LIKE '%coach\\_eval\\_\\_%' ESCAPE '\\')"
+  ).bind(clubId).all();
+  const out = [];
+  for (const r of rs.results) { try { out.push({ coll: "evaluations", id: r.id, d: JSON.parse(r.data) }); } catch (e) { /* lewati data rusak */ } }
+  return out;
+}
+
+// Token portal orang tua yang sah untuk klub ini. Header boleh berisi beberapa token dipisah koma (HP yang membuka
+// portal beberapa anak / klub); yang dipakai adalah yang pertama untuk klub ini.
+async function parentToken(env, request, clubId) {
+  const list = String(request.headers.get("X-Portal-Token") || "").split(",").map(x => x.trim()).filter(Boolean).slice(0, 5);
+  for (const t of list) { const td = await tokenData(env, t); if (td && td.club === clubId && td.ids.length) return td; }
+  return null;
 }
 
 export async function onRequestPost({ env, request }) {
@@ -102,20 +123,21 @@ export async function onRequestPost({ env, request }) {
     let clean, clubId, who = "", role = "pelatih", act = "penilaian";
 
     if (d.type === "coach_eval") {
-      // ulasan orang tua untuk pelatih: tetap terbuka untuk orang tua (tanpa login), tapi harus menyebut klubnya
-      // ID dokumen dibuat server dari "kunci" pengirim (ID portal murid atau token acak perangkat): hanya pengirim yang sama
-      // yang bisa memperbarui ulasannya sendiri pada hari yang sama, ulasan orang lain tidak bisa ditimpa. Maks 10 ulasan/jaringan/jam.
-      const key = String(body.key || "").trim();
-      if (!/^[A-Za-z0-9_-]{7,120}$/.test(key)) return J({ error: "Muat ulang halaman lalu kirim lagi." }, 400);
+      // Ulasan orang tua untuk pelatih: hanya orang tua murid klub itu, yaitu yang sudah membuka Portal Orang Tua dengan
+      // nama anak (header X-Portal-Token dari klub yang sama). Dulu cukup tahu kode klub, jadi siapa pun bisa mengisi ulasan palsu.
+      // ID ulasan dibuat server dari keluarga di token: satu keluarga = satu ulasan per pelatih per hari (kiriman ulang memperbaruinya).
       const cid = clip(d.targetCoachId, 80);
       if (!validId(cid)) return J({ error: "invalid coach" }, 400);
-      if (!(await hitLimit(env, request, "rv", 10, 60 * 60000))) return J({ error: "Terlalu banyak ulasan dari jaringan ini. Coba lagi nanti." }, 429);
       const c = await loadClub(env, body.clubId || body.club || "");
       if (c.error) return J({ error: c.error }, c.status || 404);
       clubId = c.club.id;
+      const pt = await parentToken(env, request, clubId);
+      if (!pt) return J({ error: "Ulasan hanya bisa dikirim orang tua murid. Buka Portal Orang Tua dan ketik nama anak dulu di HP ini, lalu kirim lagi.", verify: true }, 401);
+      const key = "fam:" + pt.ids.slice().sort().join(",");
+      if (!(await hitLimit(env, request, "rv", 10, 60 * 60000, clubId + "|" + key))) return J({ error: "Terlalu banyak ulasan. Coba lagi nanti." }, 429);
       const r = d.ratings && typeof d.ratings === "object" ? d.ratings : {};
       const rt = {};
-      for (const k of ["m", "t", "k", "d", "w"]) { const v = Number(r[k]); rt[k] = v >= 1 && v <= 5 ? Math.round(v) : 5; }
+      for (const k of ["m", "t", "k", "d", "w"]) { const v = Number(r[k]); if (!(v >= 1 && v <= 5)) return J({ error: "Beri nilai 1-5 untuk semua aspek." }, 400); rt[k] = Math.round(v); }
       const today = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);   // tanggal WIB
       const rid = await reviewId(clubId, cid, today, key);
       clean = { type: "coach_eval", coach: "", targetCoachId: cid, targetCoachName: clip(d.targetCoachName, 120), parentName: clip(d.parentName, 120), studentName: clip(d.studentName, 120), date: today, updatedAt: clip(d.updatedAt, 20), ratings: rt, comment: clip(d.comment, 1500) };

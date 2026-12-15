@@ -232,6 +232,28 @@ if (!(await page.evaluate(() => window.__printed === 1))) bad(where, "tombol cet
 await page.click('[data-ck="close"]');
 if (await page.locator("#cetak, #cetakCss").count()) bad(where, "layar cetak tidak tertutup");
 
+// ---- layar Super Admin (js/app-sa.js): tidak terunduh oleh admin klub, tampil benar untuk Super Admin ----
+where = "Super Admin";
+if (await page.evaluate(() => typeof billSt !== "undefined")) bad(where, "app-sa.js ikut dimuat di akun admin klub");
+{
+  const sa = await ctx.newPage();
+  watch(sa);
+  await sa.addInitScript(() => localStorage.clear());
+  await sa.goto(BASE + "/?smoke=1");
+  await sa.waitForSelector("#usrInp", { state: "visible" });
+  await sa.fill("#usrInp", "superadmin");
+  await sa.fill("#pinInp", "demo-super-2026");
+  await sa.click("#pinBtn");
+  for (const [v, re] of [["sa", /Panel Super Admin|Super Admin Panel|Daftar Dojang Klien/], ["pay", /Pembayaran Klien|Client Payments/], ["upd", /Update/]]) {
+    where = "Super Admin: " + v;
+    await sa.evaluate((x) => { cur = x; draw(); }, v).catch((e) => bad(where, e.message));
+    await sa.waitForFunction(([r]) => new RegExp(r).test(document.getElementById("app").innerHTML) && !/Memuat layar Super Admin/.test(document.getElementById("app").innerHTML), [re.source], { timeout: 15000 }).catch((e) => bad(where, "layar tidak tampil: " + e.message));
+    const t = (await sa.innerText("#app").catch(() => "")) || "", m = t.match(BROKEN);
+    if (m) bad(where, `teks rusak "${m[0]}" ... ${t.slice(Math.max(0, m.index - 50), m.index + 50).replace(/\s+/g, " ")}`);
+  }
+  await sa.close();
+}
+
 // ---- portal orang tua & halaman publik ----
 const token = await page.evaluate(() => localStorage.getItem("dojang_atok"));
 // angka yang dilihat orang tua harus sama dengan yang dilihat admin

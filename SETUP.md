@@ -58,9 +58,13 @@ Setelah mengubah variabel, deploy ulang.
 - Sandi pelatih dan PIN admin klub disimpan ter-hash (PBKDF2). PIN lama yang masih berupa teks otomatis di-hash saat admin klub berhasil masuk berikutnya.
 - Setelah masuk, aplikasi memakai token bertanda tangan (admin klub 7 hari, Super Admin 12 jam). PIN tidak disimpan di HP dan tidak dikirim di tiap permintaan. Mengganti PIN (atau `SUPERADMIN_PIN`) otomatis mengeluarkan sesi lama.
 - PIN tidak pernah dikirim balik ke aplikasi. Saat Super Admin mengubah data klub, kolom PIN yang dikosongkan berarti PIN tidak diganti.
-- Ulasan orang tua untuk pelatih ditampilkan secara publik tanpa nama orang tua dan murid.
+- Ulasan orang tua untuk pelatih ditampilkan secara publik tanpa nama orang tua dan murid. **Hanya orang tua murid klub itu yang bisa mengirim ulasan**: HP-nya harus sudah membuka Portal Orang Tua dengan nama anak (token portal). Satu keluarga = satu ulasan per pelatih per hari; kiriman ulang memperbaruinya. Halaman pelatih publik tidak membaca data murid sama sekali.
+- **Foto anak (Champion)**: foto posisi terbaik hanya dikirim dan disimpan untuk murid yang dicentang **izin foto/video** di menu Murid (sama dengan Analisa Video). Foto dihapus otomatis setelah 60 hari (pasti, sekali sehari), dan langsung dihapus bila izinnya dicabut.
+- **Tautan portal** dicocokkan dengan ID murid persis. ID lama yang beda huruf besar/kecil hanya dicari di klub token itu sendiri, jadi token klub A tidak pernah membuka murid klub B walau ID-nya mirip.
 - **Isolasi antar klub** dijaga di server dan diuji otomatis (lihat bagian "Menjalankan test"): klub tidak bisa membaca, menimpa, atau menghapus data klub lain, walau mengirim `clubId` palsu atau menyimpan id yang sama bersamaan. Penulisan data dikunci per klub oleh database itu sendiri.
-- Pembatas percobaan (login admin 10x / 15 menit / IP, login pelatih, portal, ulasan, pembayaran) dihitung **atomik**, jadi ratusan permintaan paralel tidak bisa lolos bersamaan.
+- Pembatas percobaan (login admin 10x / 15 menit / IP, login pelatih, portal, ulasan, pembayaran, pendaftaran pelatih 10x / jam / klub) dihitung **atomik**, jadi ratusan permintaan paralel tidak bisa lolos bersamaan.
+- **Centang absensi & iuran digabung atomik di database**: admin dan beberapa pelatih yang mencentang tanggal yang sama bersamaan tidak saling menghapus centang (diuji dengan database yang sengaja diperlambat di `tests/audit-round2.test.js`). Kiriman lengkap dari aplikasi pelatih versi lama juga hanya digabung.
+- **Tagihan**: "Saya sudah transfer" dan "Tolak" hanya mengubah kolom tagihan yang masih menunggu, jadi tidak bisa membalik tagihan yang baru dikonfirmasi lunas. Konfirmasi lunas hanya mengubah masa aktif, paket, dan status klub (data lain klub tidak tertimpa; dua konfirmasi bersamaan sama-sama memperpanjang). Klub yang **ditangguhkan** tetap ditangguhkan setelah bayar; layar Pembayaran memberi tahu supaya Super Admin mengaktifkannya sendiri.
 - Daftar nama klub tidak ditampilkan ke publik. Orang tua dan pelatih harus memakai tautan dengan kode klub.
 - Header keamanan di `_headers`: Content-Security-Policy (hanya sumber yang dikenal: situs sendiri, Google Fonts, dan model pose MediaPipe), HSTS, anti-iframe, `nosniff`, kebijakan kamera hanya untuk situs sendiri.
 - **Tanpa skrip inline**: CSP tidak mengizinkan `'unsafe-inline'` untuk skrip, jadi skrip yang disisipkan lewat data (XSS) tidak dijalankan browser. Semua kode ada di file `js/*.js`. Jangan menambah `<script>...</script>` berisi kode di HTML atau atribut `onclick=` / `onload=`: browser akan memblokirnya (tes `tests/csp.test.js` gagal). Pakai `addEventListener` atau atribut `data-...` seperti kode lain.
@@ -127,7 +131,8 @@ Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
 | `index.html` | Kerangka halaman (layar masuk, menu), memuat berkas di bawah |
 | `css/app.css` | Gaya utama |
 | `js/app-core.js` | Inti: bahasa, sabuk, logo, fungsi bantu, halaman Panduan & Bayar langganan |
-| `js/app-admin.js` | Aplikasi admin klub, pelatih (login), dan Super Admin |
+| `js/app-admin.js` | Aplikasi admin klub, pelatih (login), dan kerangka Super Admin |
+| `js/app-sa.js` | Layar khusus Super Admin (Kelola Dojang Klien, Update App, Pembayaran klien). Baru dimuat saat Super Admin membukanya |
 | `js/app-video.js` | Analisa Video (pose AI di perangkat, kamera live) dan halaman Log Teknis Super Admin. Baru dimuat saat menunya dibuka |
 | `js/app-portal.js` | Portal Orang Tua (`?portal=`) |
 | `js/app-profil-pelatih.js` | Profil & ulasan publik pelatih (`?profil_pelatih=`) |
@@ -138,7 +143,9 @@ Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
 | `jurus.html` + `js/jurus-app.js` | Tebak Jurus |
 | `beranda.html` + `js/beranda.js` | Halaman depan |
 
-`index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin, dan admin baru mengunduh `app-video.js` saat membuka Analisa Video). Bagian yang jarang dipakai (`app-video.js`, `excel.js`, `cetak.js`, `pdf.js`) dimuat lewat `loadPart()` di `app-admin.js`.
+`index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin, dan admin baru mengunduh `app-video.js` saat membuka Analisa Video). Bagian yang jarang dipakai (`app-video.js`, `app-sa.js`, `excel.js`, `cetak.js`, `pdf.js`) dimuat lewat `loadPart()` di `app-admin.js`.
+
+**Sinkron hemat kuota D1.** Setiap simpan / hapus data klub menaikkan satu nomor revisi klub (`club_rev`). Sinkron berkala (`/api/all`, `/api/staff`, `/api/portal`, `/api/coach`) mengirim ETag dari nomor itu; bila sama, server membalas 304 setelah membaca 2-3 baris saja, bukan seluruh data klub. Data yang diubah di luar aplikasi (mis. konsol D1) tetap terbaca paling lambat 10 menit kemudian. Jumlah murid per klub di layar Super Admin disimpan 10 menit. Chatbot memakai ulang data terakhir bila revisinya sama.
 
 **Setiap mengubah berkas di `css/` atau `js/`, jalankan `node tools/versi.mjs`** (atau `npm run versi`). Alat ini mengisi `?v=` di semua rujukan `/js/*.js` dan `/css/*.css` dengan hash isi berkasnya, jadi HP langsung memakai versi baru. Tes `tests/versi.test.js` gagal bila ada versi yang usang. Naikkan juga angka `appVer` di bagian bawah `index.html` dan `CACHE` di `sw.js` untuk rilis besar (dipakai menu Update App). Service worker (`sw.js`) mengambil `js/` dan `css/` dari jaringan dulu, dengan salinan untuk dipakai saat offline.
 
@@ -166,7 +173,7 @@ npm run dev                                   # jalankan aplikasi di http://loca
 
 Yang diuji `tenant-isolation.test.js`: klub A tidak bisa melihat/menimpa/mengubah/menghapus data klub B; `clubId` palsu di body diabaikan; dua klub menyimpan id murid yang sama bersamaan (hanya satu menang); koleksi internal tidak bisa ditulis lewat API umum; endpoint Super Admin menolak admin klub; daftar klub tidak bocor; 30 percobaan login paralel hanya 10 yang diproses; token batal bila PIN diganti; klub kedaluwarsa ditolak; dan `DISABLE_LEGACY_AUTH`.
 
-Tambahkan test setiap kali membuat endpoint baru. Pola dasarnya ada di `tests/_harness.js` (`world()` membuat dua klub contoh `garuda` dan `macan`, `login()` mengambil token, `call()` memanggil endpoint).
+Tambahkan test setiap kali membuat endpoint baru. Pola dasarnya ada di `tests/_harness.js` (`world()` membuat dua klub contoh `garuda` dan `macan`, `login()` mengambil token, `call()` memanggil endpoint). Untuk menguji permintaan yang berjalan bersamaan, pakai `world(env, { slow: true })`: setiap query database menunggu sebentar seperti D1 sungguhan, jadi balapan baca-lalu-tulis benar-benar terjadi di test.
 
 ## 📖 Panduan video
 Video cara memakai fitur ada di folder `panduan/` (11 video, bahasa Indonesia) dan bisa dibuka tanpa login di `/?panduan=1` (juga lewat menu **📖 Panduan** untuk admin klub dan Super Admin, tautan di layar masuk, dan tombol di Portal Orang Tua serta Champion). Video direkam otomatis dari aplikasi asli dengan data contoh memakai skrip di folder `tools-panduan/` (lihat `tools-panduan/README.md`); rekam ulang bila tampilan aplikasi berubah.
@@ -212,6 +219,7 @@ Layanan AI berbayar **tidak pernah dipakai** kecuali Anda sengaja mengisi `CHAT_
 
 - **Hanya membaca.** Chatbot tidak bisa mengubah data; bila diminta, ia menjelaskan langkahnya di aplikasi.
 - **Aman per klub:** data diambil lewat API yang sama dengan aplikasi (`/api/all`, `/api/staff`, `/api/portal`) memakai login pengguna itu sendiri, jadi cakupannya persis sama dengan yang ia lihat di aplikasi. Nomor WA tidak pernah dikirim ke layanan AI. Diuji di `tests/chat.test.js`.
+- **Nama anak disamarkan untuk layanan AI di luar Cloudflare** (`CHAT_PROVIDER=claude` / `gemini`): data dan pertanyaan dikirim dengan nama samaran (`Murid001`, ...), lalu jawaban dikembalikan ke nama asli sebelum tampil. Nama pelatih tidak disamarkan. Workers AI (bawaan) berjalan di Cloudflare yang sama dengan database, jadi tidak disamarkan. Matikan dengan `CHAT_MASK_NAMES=0` bila memang dikehendaki (tidak disarankan).
 - Variabel opsional: `CHAT_DAILY_LIMIT` — pertanyaan ke AI per klub per hari (bawaan 60, supaya kuota gratis terbagi rata antar klub; jawaban cepat tidak dihitung), `CHAT_ANON_DAILY` — pertanyaan tanpa login per hari (bawaan 300), `CHAT_CF_MODEL` — model Workers AI.
 - Panduan yang dipakai chatbot ada di `functions/api/_help.js`; pola jawaban cepat di `quickAnswer` (`functions/api/chat.js`).
 

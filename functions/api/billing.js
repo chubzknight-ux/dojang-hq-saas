@@ -16,7 +16,7 @@
 import { J, authenticate, cleanSlug, safeImg } from "./_auth.js";
 import { hitLimit } from "./staff.js";
 import {
-  DURATIONS, clip, wibToday, loadSettings, priceFor, loadClubRow, loadInvoice, saveInvoice, markPaid, planOfClub, usageOf, normPlan,
+  DURATIONS, clip, wibToday, loadSettings, priceFor, loadClubRow, loadInvoice, saveInvoice, patchInvoice, markPaid, planOfClub, usageOf, normPlan,
   publicInvoice, randId
 } from "./_billing.js";
 
@@ -161,13 +161,13 @@ export async function onRequestPost({ env, request }) {
       if (inv.status === "rejected" || inv.status === "expired") return J({ error: "Tagihan sudah " + (inv.status === "rejected" ? "ditolak" : "kedaluwarsa") + "." }, 409);
       const r = await markPaid(env, inv.id, "manual", { confirmedBy: "superadmin" });
       if (r.error) return J({ error: r.error }, 500);
-      return J({ ok: true, already: !!r.already, expiresAt: r.expiresAt || "" });
+      return J({ ok: true, already: !!r.already, expiresAt: r.expiresAt || "", suspended: !!r.suspended });
     }
     if (action === "reject") {
       const inv = await loadInvoice(env, String(b.invoice || ""));
       if (!inv) return J({ error: "Tagihan tidak ditemukan." }, 404);
       if (inv.status === "paid") return J({ error: "Tagihan sudah lunas." }, 409);
-      await saveInvoice(env, { ...inv, status: "rejected", rejectedAt: Date.now() });
+      if (!(await patchInvoice(env, inv.id, ["pending", ""], { status: "rejected", rejectedAt: Date.now() }))) return J({ error: "Tagihan sudah lunas." }, 409);
       return J({ ok: true });
     }
     if (action === "record") {
@@ -182,7 +182,8 @@ export async function onRequestPost({ env, request }) {
         status: "pending", createdAt: Date.now(), note: clip(b.note, 200), recorded: true
       });
       const r = await markPaid(env, id, "tunai", { confirmedBy: "superadmin" });
-      return J({ ok: true, expiresAt: r.expiresAt || "" });
+      if (r.error) return J({ error: r.error }, 500);
+      return J({ ok: true, expiresAt: r.expiresAt || "", suspended: !!r.suspended });
     }
   }
 
@@ -193,7 +194,11 @@ export async function onRequestPost({ env, request }) {
     const inv = await loadInvoice(env, String(b.invoice || ""));
     if (!inv || inv.method !== "manual") return J({ error: "Tagihan tidak ditemukan." }, 404);
     if (inv.status !== "pending") return J({ ok: true, status: inv.status });
-    await saveInvoice(env, { ...inv, claimed: true, claimedAt: Date.now(), claimNote: clip(b.note, 200) });
+    // hanya kolom klaim yang diubah (tagihan yang baru dikonfirmasi lunas tidak kembali menjadi "menunggu")
+    if (!(await patchInvoice(env, inv.id, ["pending"], { claimed: true, claimedAt: Date.now(), claimNote: clip(b.note, 200) }))) {
+      const now = await loadInvoice(env, inv.id);
+      return J({ ok: true, status: (now && now.status) || "" });
+    }
     return J({ ok: true });
   }
 

@@ -60,6 +60,15 @@ export const NOSTORE = { "Cache-Control": "no-store" };
 export const ipOf = request => request.headers.get("CF-Connecting-IP") || "unknown";
 export const validId = id => /^[A-Za-z0-9_-]{1,120}$/.test(String(id));
 
+// Kunci keluarga (saudara kandung): nomor WA orang tua, atau nama orang tua bila WA kosong. "" = tidak diketahui.
+export const cleanWa = s => String(s || "").replace(/\D/g, "").replace(/^0/, "62");
+export function famKey(st) {
+  const w = cleanWa(st && st.wa);
+  if (w.length >= 9) return "wa:" + w;
+  const o = String((st && st.ortu) || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  return o.length >= 3 ? "ortu:" + o : "";
+}
+
 // Klub tidak aktif (ditangguhkan / masa aktif habis)? Mengembalikan "suspended" | "expired" | "" (aktif).
 export function clubState(c) {
   if (!c) return "";

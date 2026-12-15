@@ -3,7 +3,7 @@
 // Super Admin juga bisa, lewat header X-Target-Club.
 // Semua data pelatih tersimpan di tabel "docs", koleksi "staff", dengan id "<klub>__<username>".
 
-import { J, authenticate, cleanSlug, getDoc, putDoc, clubRows, ensureSchema, rlBump, rlClear, safeImg } from "./_auth.js";
+import { J, authenticate, cleanSlug, getDoc, putDoc, mergeIds, clubRows, ensureSchema, rlBump, rlClear, safeImg, revTag, notModified, jsonTagged } from "./_auth.js";
 import { unitSesi, unitKeys, hadirDi } from "./_libur.js";
 import { b64, unb64, b64u, randBytes, sameBytes as same, pbkdf2, sha256, hex, signToken, readToken, clip, ipOf, validId as validSid, wibToday, addDaysYmd, clubState } from "./_util.js";
 
@@ -247,6 +247,9 @@ export async function userFromToken(request, env) {
 export async function onRequestGet({ request, env }) {
   const u = await userFromToken(request, env);
   if (!u) return J({ error: "unauthorized" }, 401);
+  // data klub belum berubah sejak sinkron terakhir: balas 304 tanpa membaca data klub
+  const { tag, hit } = await revTag(env, request, u.clubId, ["staff", u.username, u.name, permOf(u), u.units, !!u.mustChange, u._club]);
+  if (hit) return notModified(tag);
 
   const rows = (await clubRows(env, u.clubId, ["students", "attendance", "evaluations", "classes", "coaches", "units", "pengumuman", "tc", "tc_absen"]))
     .sort((a, b) => (a.coll + a.id).localeCompare(b.coll + b.id));
@@ -318,11 +321,11 @@ export async function onRequestGet({ request, env }) {
     for (const k of Object.keys(d.ids || {})) if (allow.has(k)) ids[k] = d.ids[k];
     out.tc_absen.push({ id, ...d, ids });
   }
-  return jsonEtag(request, {
+  return jsonTagged({
     club: await clubInfo(env, u._club),
     user: { name: u.name, username: u.username, role: "pelatih", perm: permOf(u), units: Array.isArray(u.units) ? u.units : [], mustChange: !!u.mustChange },
     ...out
-  });
+  }, tag);
 }
 
 // ===== POST: login (publik) + kelola akun (hanya admin klub) =====
@@ -374,6 +377,8 @@ export async function onRequestPost({ request, env }) {
     const password = clip(body.password, 100);
     const c = await loadClub(env, clubId);
     if (c.error) return J({ error: "Kode dojang tidak ditemukan." }, 404);
+    // batas per klub juga (bukan hanya per IP): pendaftaran palsu dari banyak jaringan tidak bisa membanjiri satu klub
+    if (!(await hitLimit(env, request, "regc", 10, 60 * 60000, clubId))) return J({ error: "Terlalu banyak pendaftaran ke dojang ini. Coba lagi nanti." }, 429);
     if (!validUser(username)) return J({ error: "Nama pengguna 3-30 karakter: huruf kecil, angka, titik, strip atau garis bawah." }, 400);
     if (!name) return J({ error: "Nama lengkap wajib diisi." }, 400);
     { const pp = pwProblem(password, username); if (pp) return J({ error: pp }, 400); }
@@ -422,14 +427,9 @@ export async function onRequestPost({ request, env }) {
     let r;
     const scope = await scopeOf(env, user);
     if (body.coll === "attendance" || body.coll === "tc_absen") {
+      // Centang SELALU digabung (atomik, lihat mergeIds), tidak pernah menimpa seluruh tanggal: kiriman lengkap dari
+      // aplikasi versi lama pun tidak menghapus centang pelatih / admin lain, dan dua pelatih yang menyimpan bersamaan tidak saling menimpa.
       r = body.coll === "attendance" ? cleanAttendance(user, id, body.data, scope) : await cleanTcAbsen(env, user, id, body.data, scope);
-      // gabungkan hanya yang berubah, supaya tidak menimpa centang pelatih lain. Akun yang dibatasi unit SELALU digabung:
-      // tanpa itu, kiriman lengkap (aplikasi versi lama) menghapus centang murid unit lain pada tanggal yang sama.
-      if (r.clean && (body.patch === true || scope)) {
-        const old = await getDoc(env, user.clubId, body.coll, id);
-        if (old && old.foreign) return J({ error: "forbidden" }, 403);
-        r.clean.ids = { ...((old && old.data.ids) || {}), ...r.clean.ids };
-      }
     }
     else if (body.coll === "evaluations") r = cleanEvalDoc(user, id, body.data, scope);
     else return J({ error: "Akun pelatih tidak boleh mengubah data ini." }, 403);
@@ -442,7 +442,11 @@ export async function onRequestPost({ request, env }) {
     for (const k of Object.keys(bag)) if (!known.has(k)) delete bag[k];
     if (!Object.keys(bag).length && Object.keys(body.data[isEv ? "ev" : "ids"] || {}).length) return J({ error: "Murid tidak ditemukan di dojang ini." }, 403);
 
-    await putDoc(env, user.clubId, body.coll, id, r.clean);
+    if (isEv) await putDoc(env, user.clubId, body.coll, id, r.clean);
+    else {
+      const { clubId: _c, ids, ...top } = r.clean;
+      if (!(await mergeIds(env, user.clubId, body.coll, id, top, ids))) return J({ error: "forbidden" }, 403);
+    }
     if (!isEv) await audit(env, user.clubId, user.name, "pelatih", body.coll === "attendance" ? "absensi" : "absensi_tc", { id, set: body.patch === true ? body.data.ids : undefined });
     else await audit(env, user.clubId, user.name, "pelatih", "penilaian", { id, n: Object.keys(r.clean.ev).length });
     return J({ ok: true });

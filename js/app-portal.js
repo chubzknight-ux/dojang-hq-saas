@@ -68,6 +68,8 @@ function renderPortalVerify(errMsg) {
         return;
       }
       ptSave(d.ids && d.ids.length ? d.ids : [portalId], d.token);
+      // tombol "Go"/Enter di keyboard HP: kolom nama masih aktif, dan portal tidak digambar selama kolom isian aktif
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       await loadParentPortal(true);
     } catch (e) {
       er.textContent = T("Gagal menghubungi server", "Failed to reach server");
@@ -317,8 +319,8 @@ document.addEventListener("click", async (e) => {
     try {
       const res = await fetch("/api/coach", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "save_eval", clubId: CLUB_ID, key: reviewKey(portalId), data: payload }),
+        headers: { "content-type": "application/json", "X-Portal-Token": ptFor(portalId) || parentTokens() },
+        body: JSON.stringify({ action: "save_eval", clubId: (portalData && portalData.club && portalData.club.id) || CLUB_ID, data: payload }),
       });
       const rd = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(rd.error || res.status);
@@ -363,7 +365,7 @@ async function loadParentPortal(isInitial) {
         }
       })();
     const hd = ptok ? { "X-Portal-Token": ptok } : atk ? { "X-Dojang-Admin-Token": atk } : {};
-    const r = await fetch("/api/portal?id=" + encodeURIComponent(portalId), { cache: "no-store", headers: hd });
+    const r = await etFetch("/api/portal?id=" + encodeURIComponent(portalId), { cache: "no-store", headers: hd });
     pStatus = r.status;
     if (r.ok) pRes = await r.json();
     else if (r.status === 401 || (r.status === 403 && !ptok)) {
@@ -383,7 +385,7 @@ async function loadParentPortal(isInitial) {
       return;
     }
   } catch (e) {}
-  const cBundle = await fetch("/api/coach?club=" + encodeURIComponent((pRes && pRes.club && pRes.club.id) || CLUB_ID), {
+  const cBundle = await etFetch("/api/coach?club=" + encodeURIComponent((pRes && pRes.club && pRes.club.id) || CLUB_ID), {
     cache: "no-store",
     headers: ptFor(portalId) ? { "X-Portal-Token": ptFor(portalId) } : {},
   })

@@ -1543,22 +1543,29 @@ function langBarHtml(inline) {
   return inline ? pill : `<div class="top-util">${pill}</div>`;
 }
 
-// "Kunci" pengirim ulasan: ID portal murid kalau ada, selain itu token acak yang disimpan di perangkat.
-// Server membuat ID ulasan dari kunci ini, jadi hanya pengirim yang sama yang bisa memperbarui ulasannya sendiri.
-function reviewKey(pref) {
-  const ok = (v) => /^[A-Za-z0-9_-]{7,120}$/.test(String(v || ""));
-  if (ok(pref)) return String(pref);
-  let t = "";
+// Token Portal Orang Tua yang tersimpan di HP ini (hasil ketik nama anak), dipisah koma. Dipakai untuk mengirim
+// ulasan pelatih: server hanya menerima ulasan dari orang tua murid klub itu.
+function parentTokens() {
+  let m = {};
   try {
-    t = localStorage.getItem("dojang_parent_dev_id") || "";
+    m = JSON.parse(localStorage.getItem("dojang_portal_tok") || "{}") || {};
   } catch (e) {}
-  if (!ok(t)) {
-    t = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-    try {
-      localStorage.setItem("dojang_parent_dev_id", t);
-    } catch (e) {}
-  }
-  return t;
+  return [...new Set(Object.values(m).filter((x) => typeof x === "string" && x))].slice(0, 5).join(",");
+}
+// fetch dengan ETag: kirim If-None-Match dari jawaban sebelumnya; bila server membalas 304 (data belum berubah),
+// jawaban lama dipakai lagi, jadi pemuatan ulang berkala tidak mengunduh dan server tidak membaca ulang data klub.
+const __etCache = new Map();
+async function etFetch(url, init) {
+  const h = Object.assign({}, (init && init.headers) || {}),
+    key = url + "|" + (h["X-Portal-Token"] || h["X-Dojang-Admin-Token"] || h["X-Dojang-Token"] || ""),
+    c = __etCache.get(key);
+  if (c) h["If-None-Match"] = c.tag;
+  const r = await fetch(url, Object.assign({}, init, { headers: h }));
+  if (r.status === 304 && c) return new Response(c.txt, { status: 200, headers: { "content-type": "application/json" } });
+  const tag = r.headers.get("ETag");
+  if (r.ok && tag) __etCache.set(key, { tag, txt: await r.clone().text() });
+  else __etCache.delete(key);
+  return r;
 }
 const isParentCoachEvalDoc = (x) =>
   Boolean(x && (x.type === "coach_eval" || String(x.id || "").startsWith("coach_eval__")));

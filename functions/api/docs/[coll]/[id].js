@@ -1,4 +1,4 @@
-import { J, authenticate, getDoc, putDoc, delDoc, PROTECTED, CLUB_COLLS, hashPin, safeImg } from "../../_auth.js";
+import { J, authenticate, getDoc, putDoc, delDoc, mergeIds as mergeIdsDoc, PROTECTED, CLUB_COLLS, hashPin, safeImg } from "../../_auth.js";
 import { audit } from "../../staff.js";
 import { planOfClub, usageOf } from "../../_billing.js";
 import { validId, wibToday } from "../../_util.js";
@@ -16,6 +16,8 @@ const readBody = async request => {
 const tooBig = b => JSON.stringify(b).length > MAX_BODY;
 
 class PinError extends Error {}
+// Koleksi yang PATCH ?merge=ids-nya digabung atomik di database (lihat mergeIds di _auth.js)
+const ATOMIC = new Set(["attendance", "payments", "tc_absen"]);
 
 // Data klub dari Super Admin: PIN baru di-hash dan tidak pernah disimpan sebagai teks.
 // Bila PIN tidak diisi, hash lama dipertahankan (aplikasi tidak pernah menerima PIN, jadi tidak bisa mengirim ulang).
@@ -130,27 +132,34 @@ export async function onRequestPatch(ctx) {
   const { auth, body: b } = g;
   if (params.coll === "clubs") return saveClub(env, params.id, b, true);
 
-  const cur = await getDoc(env, auth.clubId, params.coll, params.id);
-  if (cur && cur.foreign) return J({ error: "forbidden cross-tenant" }, 403);
-
-  // PATCH biasa: gabungkan kolom teratas.
   // PATCH ?merge=ids (absensi & iuran): hanya centang yang dikirim yang diubah, centang lain (mis. dari pelatih) tetap.
+  // Digabung atomik di database, jadi centang dari dua perangkat yang bersamaan tidak saling menimpa.
   const mergeIds = new URL(request.url).searchParams.get("merge") === "ids";
   if (mergeIds && (!b.ids || typeof b.ids !== "object" || Array.isArray(b.ids))) return J({ error: "bad ids" }, 400);
+  if (mergeIds && ATOMIC.has(params.coll)) {
+    const { ids, amt: amtIn, ...top } = b;
+    // iuran: nominal per murid saat dicentang lunas ({sid: {unit: Rp}}, null = hapus) digabung seperti ids
+    const sub = {};
+    if (params.coll === "payments" && "amt" in b) {
+      sub.amt = {};
+      for (const [k, v] of Object.entries(amtIn && typeof amtIn === "object" && !Array.isArray(amtIn) ? amtIn : {})) {
+        if (v && typeof v === "object" && !Array.isArray(v)) {
+          const o = {};
+          for (const [u, n] of Object.entries(v).slice(0, 10)) if (Number(n) >= 0 && Number(n) < 1e10) o[String(u).slice(0, 60)] = Number(n);
+          sub.amt[k] = o;
+        } else sub.amt[k] = null;
+      }
+    }
+    if (!(await mergeIdsDoc(env, auth.clubId, params.coll, params.id, top, ids, sub))) return J({ error: "forbidden cross-tenant" }, 403);
+    await audit(env, auth.clubId, auth.role === "superadmin" ? "Super Admin" : "Admin", "owner", "data_simpan", { coll: params.coll, id: params.id, set: ids }, 10);
+    return J({ ok: true });
+  }
+
+  const cur = await getDoc(env, auth.clubId, params.coll, params.id);
+  if (cur && cur.foreign) return J({ error: "forbidden cross-tenant" }, 403);
+  // PATCH biasa: gabungkan kolom teratas.
   const old = cur ? cur.data : {};
   let merged = mergeIds ? { ...old, ...b, ids: { ...(old.ids && typeof old.ids === "object" ? old.ids : {}), ...b.ids } } : { ...old, ...b };
-  // iuran: nominal per murid saat dicentang lunas ({sid: {unit: Rp}}, null = hapus) digabung seperti ids
-  if (mergeIds && params.coll === "payments" && "amt" in b) {
-    const amt = { ...(old.amt && typeof old.amt === "object" && !Array.isArray(old.amt) ? old.amt : {}) };
-    for (const [k, v] of Object.entries(b.amt && typeof b.amt === "object" && !Array.isArray(b.amt) ? b.amt : {})) {
-      if (v && typeof v === "object" && !Array.isArray(v)) {
-        const o = {};
-        for (const [u, n] of Object.entries(v).slice(0, 10)) if (Number(n) >= 0 && Number(n) < 1e10) o[String(u).slice(0, 60)] = Number(n);
-        amt[k] = o;
-      } else delete amt[k];
-    }
-    merged.amt = amt;
-  }
   if (badLogo(params.coll, params.id, merged)) return J({ error: "Logo harus berupa gambar PNG / JPG / WEBP." }, 400);
   if (params.coll === "students") merged = withCutiHist(cur && cur.data, merged, wibToday());
   // PATCH juga bisa membuat data baru atau mengaktifkan lagi murid cuti, jadi ikut dicek batas paketnya

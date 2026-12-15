@@ -5,7 +5,7 @@
 import { J } from "./_auth.js";
 import { ownerOf, userFromToken, scopeOf, loadClub, clubInfo, hitLimit } from "./staff.js";
 import { wibToday, dateOf, NOSTORE } from "./_util.js";
-import { tokenIds } from "./portal.js";
+import { kidsOfToken } from "./portal.js";
 
 const KEEP_DAYS = 180;
 const ok = o => Response.json(o, { headers: NOSTORE });
@@ -26,22 +26,12 @@ async function studentsOf(env, clubId) {
 }
 
 async function kidCtx(env, request) {
-  const ids = await tokenIds(env, request.headers.get("X-Portal-Token"));
-  if (!ids || !ids.length) return { error: "verify", status: 401 };
-  const list = ids.slice(0, 20);
-  const rs = await env.DB.prepare(`SELECT id,data FROM docs WHERE coll='students' AND lower(id) IN (${list.map(() => "?").join(",")})`).bind(...list).all();
-  const kids = [];
-  let clubId = "";
-  for (const r of rs.results) {
-    let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
-    if (!d.clubId || (clubId && d.clubId !== clubId)) continue;
-    clubId = d.clubId;
-    kids.push({ id: r.id, n: d.n || r.id, unit: d.unit || "Utama", geup: geupOf(d.bi) });
-  }
-  if (!kids.length) return { error: "verify", status: 401 };
-  const c = await loadClub(env, clubId);
+  const t = await kidsOfToken(env, request.headers.get("X-Portal-Token"));
+  if (!t) return { error: "verify", status: 401 };
+  const kids = t.kids.map(d => ({ id: d.id, n: d.n || d.id, unit: d.unit || "Utama", geup: geupOf(d.bi) }));
+  const c = await loadClub(env, t.clubId);
   if (c.error) return { error: c.error, status: c.status };
-  return { clubId, club: c.club, kids };
+  return { clubId: t.clubId, club: c.club, kids };
 }
 
 async function staffCtx(env, request) {
