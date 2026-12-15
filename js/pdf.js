@@ -353,7 +353,7 @@ function pdfMurid(d, s, v, u, ms) {
   const pct = v.n ? Math.round((v.h / v.n) * 100) : 0;
   h2(L, y, T("Kehadiran & kenaikan sabuk", "Attendance & belt progress"), cw);
   h2(X2, y, T("Nilai rata-rata", "Average scores"), cw);
-  let a = stat(L, y + 26, T("Hadir latihan", "Sessions attended"), v.n ? v.h + T(" dari ", " of ") + v.n : "–", pct, "#1d3fa6", v.n ? pct + "%" : T("Belum ada sesi latihan di periode ini", "No training sessions in this period"));
+  let a = stat(L, y + 26, T("Hadir latihan", "Sessions attended"), v.n ? v.h + T(" dari ", " of ") + v.n : "–", pct, "#1d3fa6", v.n ? pct + "%" + (s.unit2.length ? T(" · sesi unit ", " · sessions at ") + u : "") : T("Belum ada sesi latihan unit ini di periode ini", "No sessions for this unit in this period"));
   if (s.bi < 10)
     a = stat(L, a, T("Progres ke ", "Progress to ") + (isEN() ? s.nx + " belt" : s.nx === "dan" ? "dan" : "sabuk " + s.nx), s.pct + "%", s.pct, "#c8102e", s.siap ? T("Siap mengikuti ujian kenaikan sabuk", "Ready for the belt test") : T("Posisi saat laporan dicetak", "As of the print date"));
   if (Object.values(s.sk).some((z) => z !== 50)) {

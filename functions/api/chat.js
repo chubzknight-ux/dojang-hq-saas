@@ -21,7 +21,7 @@ import * as allApi from "./all.js";
 import * as staffApi from "./staff.js";
 import * as portalApi from "./portal.js";
 import { llmChat, chatProvider } from "./_llm.js";
-import { liburOn, inCuti, iuranBulan, iuranMode, feeParts, joinYmd } from "./_libur.js";
+import { liburOn, unitSesi, inCuti, iuranBulan, iuranMode, feeParts, joinYmd } from "./_libur.js";
 import { helpText, searchHelp } from "./_help.js";
 
 const BELTS = ["Putih", "Kuning", "Kuning strip", "Hijau", "Hijau strip", "Biru", "Biru strip", "Merah", "Merah strip 1", "Merah strip 2", "Hitam"];
@@ -145,6 +145,7 @@ export function clubFacts(role, raw, today) {
   const from30 = addDays(today, -30), ym = ymOf(today);
   // kehadiran 30 hari terakhir: sesi = tanggal ada murid unit itu yang hadir
   const unitOfId = new Map(students.map(st => [String(st.id), unitsOf(st)]));
+  const sesi = unitSesi(students, attendance, peng, d.classes || []);
   const unitDates = new Map(), presentBy = new Map(), lastBy = new Map(), firstBy = new Map(), hadirOn = new Set();
   for (const a of attendance) {
     const date = String(a.date || a.id).slice(0, 10);
@@ -154,7 +155,7 @@ export function clubFacts(role, raw, today) {
       if (!firstBy.has(id) || firstBy.get(id) > date) firstBy.set(id, date);
       if (!in30) continue;
       // hari libur latihan (pengumuman libur) tidak dihitung sebagai sesi, supaya kehadiran tidak turun karena libur
-      const us = (unitOfId.get(id) || []).filter(u => !liburOn(peng, [u], date));
+      const us = (unitOfId.get(id) || []).filter(u => (sesi.get(date) || new Set()).has(String(u).trim().toLowerCase()) && !liburOn(peng, [u], date));
       if (!us.length) continue;
       presentBy.set(id, (presentBy.get(id) || 0) + 1);
       hadirOn.add(id + "|" + date);

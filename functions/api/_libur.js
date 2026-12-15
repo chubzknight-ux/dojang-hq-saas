@@ -135,8 +135,31 @@ export const unitsOf = st => [st.unit || "Utama", ...(Array.isArray(st.unit2) ? 
 
 // Sesi kehadiran satu murid: tanggal yang ada murid dari unitnya hadir, kecuali hari libur unit itu,
 // sebelum murid mulai latihan (masuk / daftar / hadir pertama; bukan "sejak" = tanggal sabuk sekarang) dan selama murid cuti (sekarang maupun dulu). Hari murid hadir selalu dihitung. Hasil: [{id: tanggal, hadir}] urut tanggal.
-export function attSessions(students, attendance, pengumuman, st) {
-  const ids = new Map(students.map(s => [String(s.id), unitsOf(s).map(low)]));
+// Unit yang benar-benar latihan di tiap tanggal: Map tanggal -> Set(unit). Sama dengan unitSesi di js/app-admin.js:
+// murid satu unit = bukti pasti; murid 2 unit hanya dipakai bila tidak ada bukti itu, lewat jadwal hari itu lalu unit utamanya.
+const DAY_RX = [[1, /\b(senin|sen|monday|mon)\b/], [2, /\b(selasa|sel|tuesday|tue|tues)\b/], [3, /\b(rabu|rab|wednesday|wed)\b/], [4, /\b(kamis|kam|thursday|thu|thur|thurs)\b/], [5, /\b(jum'?at|jum|friday|fri)\b/], [6, /\b(sabtu|sab|saturday|sat)\b/], [0, /\b(minggu|ahad|min|sunday|sun)\b/]];
+export function unitSesi(students, attendance, pengumuman, classes) {
+  const of = new Map(students.map(s => [String(s.id), [...new Set(unitsOf(s).map(low))]])), hari = new Map(), out = new Map();
+  for (const c of classes || []) {
+    const k = low((c && c.unit) || "Utama"), h = String((c && c.h) || "").toLowerCase().replace(/’/g, "'");
+    for (const [n, rx] of DAY_RX) if (rx.test(h)) (hari.get(k) || hari.set(k, new Set()).get(k)).add(n);
+  }
+  for (const a of attendance) {
+    if (!a || !a.ids || typeof a.ids !== "object" || Array.isArray(a.ids)) continue;
+    const d = String(a.id || a.date || "").slice(0, 10), wd = new Date(d + "T00:00:00Z").getUTCDay();
+    const us = Object.keys(a.ids).filter(k => a.ids[k] && of.has(k)).map(k => of.get(k));
+    const pasti = new Set(us.filter(u => u.length === 1).map(u => u[0])), ses = new Set([...(out.get(d) || []), ...pasti]);
+    for (const u of us) {
+      if (u.some(k => pasti.has(k))) continue;
+      const j = u.filter(k => (hari.get(k) || new Set()).has(wd) && !liburOn(pengumuman, [k], d));
+      for (const k of j.length ? j : [u[0]]) ses.add(k);
+    }
+    out.set(d, ses);
+  }
+  return out;
+}
+export function attSessions(students, attendance, pengumuman, st, classes) {
+  const sesi = unitSesi(students, attendance, pengumuman, classes);
   const mine = unitsOf(st).map(low), sid = String(st.id), sidLow = sid.toLowerCase();
   const hit = x => !!x && typeof x === "object" && Object.entries(x).some(([k, v]) => v && k.trim().toLowerCase() === sidLow);
   let from = joinYmd(st);
@@ -147,8 +170,7 @@ export function attSessions(students, attendance, pengumuman, st) {
     const d = String(a.id || "").slice(0, 10), hadir = hit(a.ids);
     if (!hadir) {
       // unit murid yang latihan hari itu
-      const us = new Set();
-      for (const [k, v] of Object.entries(a.ids)) if (v) for (const u of ids.get(k) || []) us.add(u);
+      const us = sesi.get(d) || new Set();
       const live = mine.filter(u => us.has(u));
       if (!live.length) continue;
       if ((from && d < from) || inCuti(st, d)) continue;

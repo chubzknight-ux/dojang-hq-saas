@@ -48,11 +48,11 @@ const ctkMonths = () => {
 const ctkUnits = () => getUnits().filter((u) => S.some((s) => inU(s, u)));
 const ctkList = (u) => S.filter((s) => inU(s, u)).sort((a, b) => a._n.localeCompare(b._n, "id"));
 
-// Angka per murid untuk periode yang dipilih, dengan hitungan kehadiran yang sama seperti di aplikasi (attCalc)
-function ctkData(list, months) {
+// Angka per murid untuk periode yang dipilih. Kehadiran hanya sesi unit u, juga untuk murid 2 unit.
+function ctkData(list, months, u) {
   const att = new Map(list.map((s) => [s.id, { h: 0, n: 0 }]));
   months.forEach((m) => {
-    const r = attCalc(S, A, Um, m);
+    const r = attOf(list, m, u);
     list.forEach((s) => {
       const x = r.get(s.id),
         a = att.get(s.id);
@@ -109,7 +109,7 @@ function ctkRender() {
   // satu unit: murid cuti dilewati, tetapi tetap bisa dipilih satu per satu
   const list = one ? [one] : all.filter((s) => !s.cuti),
     ms = ctkMonths(),
-    data = ctkData(list, ms),
+    data = ctkData(list, ms, ctk.unit),
     now = ymd().slice(0, 7),
     title = [T("Laporan", "Report"), one ? one._n : "", ctk.unit, ctkPeriod(ms)].filter(Boolean).join(" ").replace(/[\\/:*?"<>|]/g, " "),
     opt = (v, t, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(t)}</option>`,
