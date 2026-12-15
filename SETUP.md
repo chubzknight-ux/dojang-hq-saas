@@ -39,6 +39,7 @@ Setelah mengubah variabel, deploy ulang.
 ## Fitur untuk admin & orang tua
 - **Pengumuman** (menu Pengumuman, hanya Admin klub): tampil di Dashboard dan Portal Orang Tua sesuai unit dan tanggal tayang. Pelatih ikut melihatnya di dashboard, hanya untuk unit yang diberikan kepadanya.
 - **Ringkasan bulanan** (hanya Admin klub, karena memuat iuran): murid baru, iuran, kehadiran per unit, naik sabuk, penilaian. Bisa disalin untuk WA atau diunduh CSV.
+- **Cetak laporan murid per unit** (menu Laporan → Cetak per unit, admin dan pelatih): A4, satu halaman per murid dengan nama unit di kepala laporan, plus rekap unit. Periode 1, 3, 6, atau 12 bulan. Iuran tidak ikut dicetak.
 - **Unduh Excel** (menu Data, hanya Admin klub): semua data klub dalam satu file .xlsx, termasuk lembar Portal Orang Tua berisi link tiap murid dan kata sandinya (nama anak). File cadangan .json tetap ada khusus untuk Impor / pemulihan data.
 - **Tanggal lahir** murid (opsional): usia dihitung otomatis. **Riwayat sabuk** dicatat saat lulus ujian atau sabuk dinaikkan.
 - **Unit sekolah & kelas murid** (menu Jadwal & Unit): centang "Unit sekolah" pada unit yang ada di sekolah, misalnya ekskul SD. Form murid lalu punya isian **Kelas di sekolah** (mis. `5A`, `IV-B`, `XI IPA 1`). Kelas tampil sebagai label dan bisa dipakai untuk menyaring daftar Murid, Absensi, dan Penilaian. Tombol **Naik kelas** menaikkan semua murid unit itu satu kelas, dan murid di kelas tertinggi (diatur per unit, bawaan 6) menjadi "Lulus". Kalau salah tekan, pakai **Batalkan naik kelas**.

@@ -1246,7 +1246,7 @@ const V = {
       famAll.length > 1
         ? `<div class="note" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px"><span><b>👨‍👩‍👧‍👦 ${T("Saudara Terdeteksi", "Siblings Detected")} (${famAll.length} ${T("bersaudara", "siblings")}):</b> ${T("Beralih cepat antar-saudara", "Quick switch between siblings")}</span><div class="chips" style="margin:0">${famAll.map((ch) => `<button class="chip" aria-pressed="${ch.id === s.id}" data-a="pickLapSib" data-id="${ch.id}">🥋 ${esc(ch._n)} (${esc(ch.unit)})</button>`).join("")}</div></div>`
         : "";
-    return `${need()}<div class="top"><h1>${T("Laporan performa murid", "Student Performance Report")}</h1></div><div style="margin-bottom:16px"><label>${T("Pilih Murid (Aktif & Cuti)", "Select Student (Active & On Leave)")}</label><select id="lapSelMurid" aria-label="${T("Pilih Murid", "Select Student")}">${list.map((x) => `<option value="${x.id}" ${x.id === s.id ? "selected" : ""}>${esc(x._n)} (${esc(x.unit)}) ${x.cuti ? T("[Cuti]", "[On Leave]") : ""}</option>`).join("")}</select></div>${sibBanner}<div class="grid"><div class="sec"><h2>${s.n} <span class="pill">${esc(s.unit)}</span> ${famAll.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${famAll.length})</span>` : ""} ${s.cuti ? `<span class="pill leave">${T("Sedang Cuti", "On Leave")}</span>` : ROLE !== "owner" ? "" : isPaidNow ? `<span class="pill ok">✓ ${T("Iuran Lunas", "Tuition Paid")} (${ym})</span>` : isBebasNow ? `<span class="pill leave">${bebasTxt(noFee(s, ym))} (${ym})</span>` : `<span class="pill warn">${T("Iuran Belum Lunas", "Tuition Unpaid")} (${ym})</span>`}</h2><p class="mu" style="margin:0 0 14px">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.gender ? esc(genderLabel(s.gender)) + " · " : ""}${s.a} ${T("tahun", "yrs")} · <span class="dot" style="background:${s.c}"></span>${s.b}${ROLE !== "owner" ? "" : ` · ${T("Iuran", "Tuition")} ${rp(studentFee(s))}/${T("bln", "mo")}${hasCustomFee(s) ? T(" (tarif khusus)", " (custom rate)") : ""}`}${s.cuti && s.cutiKet ? " · " + esc(s.cutiKet) : ""}</p><b>${T("Progres menuju sabuk", "Progress to")} ${s.nx}${T("", " belt")}: ${s.pct}%</b><div class="meter"><i style="width:${s.pct}%"></i></div><b>${T("Kehadiran total", "Total attendance")}: ${s.att}%</b><div class="meter"><i style="width:${s.att}%"></i></div>${beltHistHtml(s)}${tcLapHtml(s)}<h3 style="margin:16px 0 4px">${T("Catatan pelatih", "Coach's notes")}</h3><p style="margin:0 0 16px">${s.note}</p><div style="display:flex;gap:10px;flex-wrap:wrap">${famAll.length > 1 ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(waFam + NL + NL + T("(Saat pertama dibuka, ketik nama salah satu anak untuk masuk portal.)", "(When opening it the first time, type one of your children's names to enter the portal.)"))}">${T("Kirim WA", "Send WA")} (${famAll.length} ${T("saudara", "siblings")}) + ${T("Link Portal", "Portal Link")}</a><a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">WA ${esc(s._n)} ${T("Saja", "Only")}</a>` : `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">${T("Kirim WA + Link Portal", "Send WA + Portal Link")}</a>`}<button class="btn ghost" data-a="copyPortal" data-id="${s.id}">${T("Salin Link Portal Orang Tua", "Copy Parent Portal Link")}</button></div></div><div class="sec"><h2>${T("Grafik Keterampilan", "Skill Chart")}</h2>${sEvCount ? `<p class="mu" style="font-size:12.5px;margin:-4px 0 8px">${T("Otomatis disinkronkan dari", "Auto-synced from")} ${sEvCount} ${T("Penilaian Kelas (Poomsae, Kyorugi, Kekuatan, Kelenturan & Disiplin)", "Class Evaluations (Poomsae, Kyorugi, Strength, Flexibility & Discipline)")}</p>` : ""}${radar(s.sk)}${Object.entries(
+    return `${need()}<div class="top"><h1>${T("Laporan performa murid", "Student Performance Report")}</h1><button class="btn" data-a="cetakLap">🖨️ ${T("Cetak per unit", "Print by unit")}</button></div><div style="margin-bottom:16px"><label>${T("Pilih Murid (Aktif & Cuti)", "Select Student (Active & On Leave)")}</label><select id="lapSelMurid" aria-label="${T("Pilih Murid", "Select Student")}">${list.map((x) => `<option value="${x.id}" ${x.id === s.id ? "selected" : ""}>${esc(x._n)} (${esc(x.unit)}) ${x.cuti ? T("[Cuti]", "[On Leave]") : ""}</option>`).join("")}</select></div>${sibBanner}<div class="grid"><div class="sec"><h2>${s.n} <span class="pill">${esc(s.unit)}</span> ${famAll.length > 1 ? `<span class="pill ok">${T("Saudara", "Siblings")} (${famAll.length})</span>` : ""} ${s.cuti ? `<span class="pill leave">${T("Sedang Cuti", "On Leave")}</span>` : ROLE !== "owner" ? "" : isPaidNow ? `<span class="pill ok">✓ ${T("Iuran Lunas", "Tuition Paid")} (${ym})</span>` : isBebasNow ? `<span class="pill leave">${bebasTxt(noFee(s, ym))} (${ym})</span>` : `<span class="pill warn">${T("Iuran Belum Lunas", "Tuition Unpaid")} (${ym})</span>`}</h2><p class="mu" style="margin:0 0 14px">${s.ortu ? T("Wali: ", "Guardian: ") + esc(s.ortu) + " · " : ""}${s.gender ? esc(genderLabel(s.gender)) + " · " : ""}${s.a} ${T("tahun", "yrs")} · <span class="dot" style="background:${s.c}"></span>${s.b}${ROLE !== "owner" ? "" : ` · ${T("Iuran", "Tuition")} ${rp(studentFee(s))}/${T("bln", "mo")}${hasCustomFee(s) ? T(" (tarif khusus)", " (custom rate)") : ""}`}${s.cuti && s.cutiKet ? " · " + esc(s.cutiKet) : ""}</p><b>${T("Progres menuju sabuk", "Progress to")} ${s.nx}${T("", " belt")}: ${s.pct}%</b><div class="meter"><i style="width:${s.pct}%"></i></div><b>${T("Kehadiran total", "Total attendance")}: ${s.att}%</b><div class="meter"><i style="width:${s.att}%"></i></div>${beltHistHtml(s)}${tcLapHtml(s)}<h3 style="margin:16px 0 4px">${T("Catatan pelatih", "Coach's notes")}</h3><p style="margin:0 0 16px">${s.note}</p><div style="display:flex;gap:10px;flex-wrap:wrap">${famAll.length > 1 ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(waFam + NL + NL + T("(Saat pertama dibuka, ketik nama salah satu anak untuk masuk portal.)", "(When opening it the first time, type one of your children's names to enter the portal.)"))}">${T("Kirim WA", "Send WA")} (${famAll.length} ${T("saudara", "siblings")}) + ${T("Link Portal", "Portal Link")}</a><a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">WA ${esc(s._n)} ${T("Saja", "Only")}</a>` : `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${waTarget}?text=${encodeURIComponent(wa + NL + NL + T("(Saat pertama dibuka, ketik nama anak untuk masuk portal.)", "(When opening it the first time, type your child's name to enter the portal.)"))}">${T("Kirim WA + Link Portal", "Send WA + Portal Link")}</a>`}<button class="btn ghost" data-a="copyPortal" data-id="${s.id}">${T("Salin Link Portal Orang Tua", "Copy Parent Portal Link")}</button></div></div><div class="sec"><h2>${T("Grafik Keterampilan", "Skill Chart")}</h2>${sEvCount ? `<p class="mu" style="font-size:12.5px;margin:-4px 0 8px">${T("Otomatis disinkronkan dari", "Auto-synced from")} ${sEvCount} ${T("Penilaian Kelas (Poomsae, Kyorugi, Kekuatan, Kelenturan & Disiplin)", "Class Evaluations (Poomsae, Kyorugi, Strength, Flexibility & Discipline)")}</p>` : ""}${radar(s.sk)}${Object.entries(
       s.sk,
     )
       .map(
@@ -11715,8 +11715,21 @@ V.dat = () => {
     `<div class="top"><div><h1>${T("Data & cadangan", "Data & Backup")}</h1><span class="mu">${T("Simpan cadangan data ke file, pulihkan cadangan, atau kelola penghapusan data murid & pelatih.", "Back up data to a file, restore backups, or manage student & coach record deletion.")}</span></div></div>${logoSec}<div class="sec"><h2>📊 ${T("Unduh Excel", "Download Excel")}</h2><p class="mu">${T("Untuk dibaca, dicetak, atau diolah. Isinya murid, iuran, absensi, penilaian, jadwal, pelatih, serta link Portal Orang Tua dan kata sandinya (nama anak) untuk tiap murid. Berisi nomor WhatsApp dan iuran, jadi simpan untuk Anda sendiri.", "To read, print, or work with. Includes students, tuition, attendance, evaluations, schedules, coaches, plus each student's Parent Portal link and password (the child's name). Contains WhatsApp numbers and tuition, so keep it private.")}</p><button class="btn" data-a="expXls">${T("Unduh Excel (.xlsx)", "Download Excel (.xlsx)")}</button></div><div class="sec"><h2>💾 ${T("Cadangan untuk pemulihan", "Restore backup")}</h2><p class="mu">${T("File .json ini tidak perlu dibuka. Simpan saja, lalu pilih di bagian Impor bila data hilang dan perlu dikembalikan. File Excel tidak bisa dipakai untuk memulihkan data.", "You do not need to open this .json file. Keep it, then choose it under Import if data is lost and must be restored. The Excel file cannot restore data.")}</p><button class="btn ghost" data-a="exp">${T("Unduh cadangan (.json)", "Download backup (.json)")}</button></div><div class="sec"><h2>${T("Impor", "Import")}</h2><p class="mu">${T("Data dengan ID yang sama akan diganti. Data lain tetap ada.", "Records with matching IDs will be replaced. Other records remain intact.")}</p><input type="file" id="impf" accept="application/json,.json"></div><details class="danger"${cfCoach || cfReset || (cf && S.some((z) => z.id == cf)) ? " open" : ""}><summary>⚠️ ${T("Zona berbahaya: hapus data pelatih & murid", "Danger zone: delete coach & student records")}</summary><div class="sec"><h2>🗑️ ${T("Hapus Data Pelatih", "Delete Coach Records")} (${CList.length} ${T("terdaftar", "registered")})</h2><p class="mu">${T("Hapus nama pelatih yang sudah tidak aktif dari daftar cepat dan Portal Pelatih.", "Remove inactive coaches from quick-select and the Coach Portal.")}</p>${coachRows || `<p class="mu">${T("Belum ada data pelatih tambahan di database.", "No additional coach records in database.")}</p>`}${CList.length ? `<p style="margin-top:14px"><button class="btn ghost dn" data-a="resetCol" data-col="coaches">${cfReset === "coaches" ? T("⚠️ KLIK LAGI: Hapus SEMUA Pelatih", "⚠️ CLICK AGAIN: Delete ALL Coaches") : T("Hapus Semua Data Pelatih", "Delete All Coach Records")}</button>${cfReset === "coaches" ? ` <button class="btn ghost" data-a="batalReset">${T("Batal", "Cancel")}</button>` : ""}</p>` : ""}</div><div class="sec"><h2>🗑️ ${T("Hapus Data Murid", "Delete Student Records")} (${S.length} total)</h2><p class="mu">${T("Hapus data murid satu per satu atau bersihkan seluruh data murid sekaligus.", "Delete student records individually or clear all student records at once.")}</p>${stuRows || `<p class="mu">${T("Belum ada data murid.", "No student data yet.")}</p>`}${S.length ? `<p style="margin-top:14px"><button class="btn ghost dn" data-a="resetCol" data-col="students">${cfReset === "students" ? T("⚠️ KLIK LAGI: Hapus SEMUA Murid", "⚠️ CLICK AGAIN: Delete ALL Students") : T("Hapus Semua Data Murid", "Delete All Student Records")}</button>${cfReset === "students" ? ` <button class="btn ghost" data-a="batalReset">${T("Batal", "Cancel")}</button>` : ""}</p>` : ""}</div></details>`
   );
 };
-// Excel: kode pembuatnya (js/excel.js) baru dimuat saat tombolnya ditekan
-let xlsLoad = null;
+// Bagian yang jarang dipakai (js/excel.js, js/cetak.js) baru dimuat saat tombolnya ditekan
+const __parts = {};
+const loadPart = (src) =>
+  (__parts[src] =
+    __parts[src] ||
+    new Promise((ok, no) => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = ok;
+      s.onerror = () => {
+        delete __parts[src];
+        no(new Error("gagal memuat " + src));
+      };
+      document.head.appendChild(s);
+    }));
 document.addEventListener("click", async (e) => {
   const b = e.target.closest('[data-a="expXls"]');
   if (!b || b.disabled || ROLE !== "owner") return;
@@ -11724,19 +11737,7 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   toast(T("Menyiapkan Excel...", "Preparing Excel..."));
   try {
-    xlsLoad =
-      xlsLoad ||
-      new Promise((ok, no) => {
-        const s = document.createElement("script");
-        s.src = "/js/excel.js?v=1";
-        s.onload = ok;
-        s.onerror = no;
-        document.head.appendChild(s);
-      });
-    await xlsLoad.catch((x) => {
-      xlsLoad = null;
-      throw x;
-    });
+    await loadPart("/js/excel.js?v=1");
     await unduhExcel();
     toast(T("Excel diunduh", "Excel downloaded"));
   } catch (x) {
@@ -11744,6 +11745,16 @@ document.addEventListener("click", async (e) => {
     toast(T("Gagal membuat Excel. Coba lagi.", "Failed to create the Excel file. Please try again."));
   }
   b.disabled = false;
+});
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest('[data-a="cetakLap"]')) return;
+  try {
+    await loadPart("/js/cetak.js?v=1");
+    bukaCetak(selId);
+  } catch (x) {
+    console.warn("cetak", x);
+    toast(T("Gagal membuka layar cetak. Coba lagi.", "Failed to open the print view. Please try again."));
+  }
 });
 document.addEventListener("click", async (e) => {
   const b = e.target.closest('[data-a="exp"]');
