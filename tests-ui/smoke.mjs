@@ -138,6 +138,50 @@ await page.evaluate(() => { curUnit = "Terazza"; cur = "dat"; draw(); });
   r.forEach((x) => bad(where, x));
 }
 
+// ---- absensi murid 2 unit: centang per unit, total sesi per unit, rekap = laporan cetak, hapus sesi hanya unit yang dibuka ----
+where = "absensi 2 unit";
+{
+  const r = await page.evaluate(async () => {
+    const out = [], tunggu = (ms) => new Promise((r) => setTimeout(r, ms)), hari = "2026-01-06", cv = "Chevalier PIK 2";
+    const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) out.push(m + ": " + JSON.stringify(a) + " seharusnya " + JSON.stringify(b)); };
+    const buka = (u, tab) => { curUnit = u; cur = "abs"; absTab = tab; ad = hari; ym = hari.slice(0, 7); draw(); };
+    const kotak = (id) => document.querySelector('[data-ab="' + id + '"]');
+    const klik = async (u, id) => { buka(u, "hari"); kotak(id).click(); await tunggu(500); };
+    const sesi = () => document.querySelectorAll(".ses-pill").length;
+    await db.collection("students").doc("czz").set({ n: "Cek Chevalier", unit: cv, bi: 0, v: 2, daftar: "2025-12-01" });
+    await db.collection("students").doc("tzz").set({ n: "Cek Terazza", unit: "Terazza", bi: 0, v: 2, daftar: "2025-12-01" });
+    await tunggu(600);
+    await klik("Terazza", "dua"); await klik("Terazza", "tzz");
+    eq(A.find((x) => x.id === hari).ids, { dua: "terazza", tzz: true }, "centang di Terazza");
+    buka(cv, "hari"); eq(kotak("dua").checked, false, "Terazza tidak ikut tercentang di Chevalier");
+    buka(cv, "rekap"); eq(sesi(), 0, "sesi Chevalier");
+    buka("Terazza", "rekap"); eq(sesi(), 1, "sesi Terazza");
+    await klik(cv, "dua"); await klik(cv, "czz");
+    eq(A.find((x) => x.id === hari).ids, { dua: "terazza|chevalier pik 2", tzz: true, czz: true }, "centang di kedua unit");
+    await klik("Terazza", "dua");
+    eq(A.find((x) => x.id === hari).ids.dua, "chevalier pik 2", "batal di Terazza tidak membatalkan Chevalier");
+    buka(cv, "rekap");
+    for (let i = 0; i < 2; i++) { document.querySelector('[data-a="delAtt"]').click(); await tunggu(500); }
+    eq(A.find((x) => x.id === hari).ids, { dua: false, tzz: true, czz: false }, "hapus sesi Chevalier");
+    document.getElementById("undoBtn").click(); await tunggu(600);
+    eq(A.find((x) => x.id === hari).ids, { dua: "chevalier pik 2", tzz: true, czz: true }, "batalkan hapus");
+    // total & tabel rekap harus cocok dengan hitungan yang dipakai laporan, di semua unit dan bulan yang ada absensinya
+    for (const u of ["all", ...getUnits()]) for (const m of [...new Set(A.map((x) => String(x.id).slice(0, 7)))]) {
+      buka(u, "rekap"); ym = m; draw();
+      const n = sesi(), at = attOf(activeS(), m, u);
+      [...document.querySelectorAll(".att-tbl tbody tr")].forEach((tr, i) => {
+        const c = [...tr.cells].map((x) => x.textContent.trim()), a = at.get(activeS()[i].id);
+        if (+c[1] !== a.h || +c[3] !== a.n || +c[1] + +c[2] !== +c[3]) out.push("tabel rekap " + u + " " + m + " " + c.join(" "));
+        if (+c[3] > n) out.push("sesi murid melebihi total " + u + " " + m + " " + c.join(" ") + " / " + n);
+      });
+    }
+    for (const id of ["czz", "tzz"]) await db.collection("students").doc(id).delete();
+    await db.collection("attendance").doc(hari).delete(); await tunggu(500);
+    return out;
+  });
+  r.forEach((x) => bad(where, x));
+}
+
 // ---- cetak laporan murid per unit: pratinjau = PDF, jumlah halaman benar, tanpa iuran, layar kembali seperti semula ----
 where = "cetak laporan";
 await page.evaluate(() => { curUnit = "all"; cur = "lap"; selId = "adik"; draw(); window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
@@ -185,6 +229,13 @@ if (await page.locator("#cetak, #cetakCss").count()) bad(where, "layar cetak tid
 
 // ---- portal orang tua & halaman publik ----
 const token = await page.evaluate(() => localStorage.getItem("dojang_atok"));
+// angka yang dilihat orang tua harus sama dengan yang dilihat admin
+const admNum = await page.evaluate(async () => {
+  await db.collection("students").doc("adik").update({ sejak: ymd().slice(0, 7) + "-01" }); // sudah naik sabuk: progres dihitung sejak itu
+  await new Promise((r) => setTimeout(r, 800));
+  draw();
+  return Object.fromEntries(S.map((s) => [s.id, [s.pct + "%", s.att + "%"]]));
+});
 for (const url of ["/?portal=dua", "/?portal=adik", "/?portal=baru", "/?portal=cuti", "/?portal=kel", "/?portal=nol", "/?portal=tanpa", "/champion?id=dua", "/jurus?coba=1", "/beranda", "/?club=garuda", "/?pelatih=1"]) {
   where = "halaman " + url;
   const p = await ctx.newPage();
@@ -195,6 +246,7 @@ for (const url of ["/?portal=dua", "/?portal=adik", "/?portal=baru", "/?portal=c
   const t = (await p.innerText("body").catch(() => "")) || "";
   const m = t.match(BROKEN);
   if (m) bad(where, `teks rusak "${m[0]}" ... ${t.slice(Math.max(0, m.index - 50), m.index + 50).replace(/\s+/g, " ")}`);
+  for (const x of (url.startsWith("/?portal=") && admNum[url.slice(9)]) || []) if (!t.includes(x)) bad(where, `angka portal beda dengan admin: ${x} tidak ada (yang tampil: ${(t.match(/\d+%/g) || []).join(", ")})`);
   if (url.startsWith("/?portal=") && t.trim().length < 80) bad(where, "portal kosong");
   await p.close();
 }

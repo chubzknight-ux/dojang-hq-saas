@@ -18,7 +18,7 @@ const block = (a, b) => {
 function client() {
   const code = block("==LIBUR-START==", "==LIBUR-END==") + "\n" +
     block("==CLSNEXT-START==", "==CLSNEXT-END==") + "\n" + block("==ATTCALC-START==", "==ATTCALC-END==") +
-    "\n;({ liburOn, bebasIuran, monthsIn, liburSkipFor, clsNext, attCalc, cutiMonth, inCuti, liburAktif, setSkip: (f) => (LIBUR_SKIP = f) })";
+    "\n;({ liburOn, bebasIuran, monthsIn, liburSkipFor, clsNext, attCalc, unitSesi, cutiMonth, inCuti, liburAktif, setSkip: (f) => (LIBUR_SKIP = f) })";
   const ctx = vm.createContext({ T: (a) => a, isEN: () => false, fmtTgl: (x) => x, esc: (x) => String(x) });
   return vm.runInContext(code, ctx);
 }
@@ -99,6 +99,57 @@ test("murid 2 unit: laporan satu unit hanya menghitung sesi unit itu (klien & se
   assert.deepEqual({ ...c.attCalc([L[0]], A, lib, "", { all: L, jad, unit: "Chevalier PIK 2" }).get("ed") }, { h: 2, n: 3, pct: 67 });
 });
 
+test("murid 2 unit: centang yang mencatat unit dipakai apa adanya", () => {
+  const c = client();
+  const L = [{ id: "ed", unit: "Terazza", unit2: ["Chevalier PIK 2"], daftar: "2026-01-01" }, { id: "t", unit: "Terazza" }, { id: "ch", unit: "Chevalier PIK 2" }];
+  const A = [
+    { id: "2026-11-03", ids: { ed: "chevalier pik 2", t: true, ch: true } }, // dua unit latihan di hari yang sama
+    { id: "2026-11-05", ids: { ed: "terazza|chevalier pik 2", t: true, ch: true } },
+    { id: "2026-11-10", ids: { ed: "terazza", ch: false } },                 // centang dibatalkan bukan bukti sesi
+    { id: "2026-11-12", ids: { ed: "unit lama" , ch: true } }                // nama unit tidak dikenal: diperlakukan seperti centang lama
+  ];
+  const f = (unit) => { const r = c.attCalc(L, A, [], "", { all: L, unit }).get("ed"); return [r.h, r.n]; };
+  assert.deepEqual(f("Terazza"), [2, 3]);
+  assert.deepEqual(f("Chevalier PIK 2"), [3, 3]);
+  assert.deepEqual(f(""), [4, 4]);
+});
+
+test("unit tambahan yang baru diikuti: sesi unit itu sebelumnya tidak dihitung bolos", () => {
+  const c = client();
+  const L = [{ id: "ed", unit: "Terazza", unit2: ["Chevalier PIK 2"], daftar: "2026-01-01" }, { id: "ch", unit: "Chevalier PIK 2", daftar: "2026-01-01" }];
+  const A = ["2026-09-03", "2026-10-01"].map((id) => ({ id, ids: { ch: true } })).concat([{ id: "2026-11-05", ids: { ed: "chevalier pik 2", ch: true } }, { id: "2026-11-12", ids: { ch: true } }]);
+  const r = c.attCalc(L, A, [], "", { all: L, unit: "Chevalier PIK 2" });
+  assert.deepEqual({ ...r.get("ed") }, { h: 1, n: 2, pct: 50 });
+  assert.equal(r.get("ch").n, 4);
+});
+
+test("acak 400x: admin dan portal menghitung kehadiran yang sama, dan laporan unit tidak pernah melebihi sesi unitnya", async () => {
+  const c = client(), sv = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "_libur.js")).href);
+  let seed = 7;
+  // mulberry32: bit rendahnya ikut acak (LCG biasa kehilangan presisi di JavaScript dan rnd(2) selalu 0)
+  const rnd = (n) => { let x = (seed = (seed + 0x6d2b79f5) | 0); x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) % n; };
+  let adaHadir = 0, duaUnit = 0;
+  const U = ["Terazza", "Chevalier PIK 2", "Utama"], H = ["Senin & Rabu", "Selasa", "Kamis, Sabtu", ""];
+  for (let z = 0; z < 400; z++) {
+    const L = Array.from({ length: 6 }, (_, i) => ({ id: "s" + i, unit: U[rnd(3)], unit2: rnd(2) ? [U[rnd(3)]] : [], daftar: rnd(3) ? "" : "2026-11-0" + (1 + rnd(9)) }));
+    const jad = U.map((unit) => ({ unit, h: H[rnd(4)] })), lib = rnd(2) ? [{ libur: true, liburDari: "2026-11-10", liburSampai: "2026-11-15", unit: rnd(3) ? U[rnd(3)] : "" }] : [];
+    const A = Array.from({ length: 10 }, (_, i) => ({ id: "2026-11-" + String(i * 2 + 1).padStart(2, "0"), ids: Object.fromEntries(L.filter(() => rnd(2)).map((s) => [s.id, [true, false, true, s.unit.toLowerCase(), (s.unit2[0] || s.unit).toLowerCase()][rnd(5)]])) }));
+    const o = { all: L, jad }, semua = c.attCalc(L, A, lib, "", o), ses = c.unitSesi(L, A, lib, jad), ss = sv.unitSesi(L, A, lib, jad);
+    for (const a of A) assert.deepEqual([...ses.get(a.id)].sort(), [...ss.get(a.id)].sort());
+    for (const s of L) {
+      const r = sv.attSessions(L, A, lib, s, jad), m = semua.get(s.id);
+      adaHadir += m.h; duaUnit += s.unit2.some((x) => x !== s.unit) && m.h ? 1 : 0;
+      assert.deepEqual([r.filter((x) => x.hadir).length, r.length], [m.h, m.n], "putaran " + z + " " + s.id);
+      for (const u of U) {
+        const k = u.toLowerCase(), q = c.attCalc([s], A, lib, "", { ...o, unit: u }).get(s.id), n = A.filter((a) => ses.get(a.id).has(k)).length;
+        assert.ok(q.h <= q.n && q.n <= n && q.h <= m.h, "putaran " + z);
+        if ([s.unit, ...s.unit2].every((x) => x === u)) assert.deepEqual([q.h, q.n], [m.h, m.n], "murid satu unit: laporan unit = total");
+      }
+    }
+  }
+  assert.ok(adaHadir > 5000 && duaUnit > 300, "data acaknya benar-benar berisi: " + adaHadir + " / " + duaUnit);
+});
+
 test("server: sesi kehadiran portal tanpa libur dan tanpa latihan unit lain", async () => {
   const L = await import(pathToFileURL(path.join(__dirname, "..", "functions", "api", "_libur.js")).href);
   const students = [{ id: "a", unit: "A" }, { id: "b", unit: "B" }];
@@ -177,6 +228,26 @@ test("pelatih: data libur ikut terkirim (juga libur yang sudah lewat) untuk hitu
   const old = p.find((x) => x.id === "old" || x.judul === "Libur lalu");
   assert.ok(old && old.libur && old.liburDari === minus(25), "libur lalu terkirim dengan tanggalnya");
   assert.ok(!p.some((x) => x.judul === "Info lama"), "pengumuman biasa yang sudah lewat tetap tidak dikirim");
+});
+
+test("pelatih satu unit: menerima unit tempat murid 2 unit latihan, dan centangnya menyimpan unit", opt, async () => {
+  const { call, login } = await world();
+  const G = await login("garuda", "pin-garuda-1", "1.1.1.1");
+  const put = (c, id, body) => call("PUT", "/api/docs/" + c + "/" + id, { headers: G, body });
+  await put("units", "terazza", { name: "Terazza" });
+  await put("units", "chev", { name: "Chevalier PIK 2" });
+  await put("students", "ed2", { n: "Edbert", unit: "Terazza", unit2: ["Chevalier PIK 2"] });
+  await put("students", "tz2", { n: "Murid Terazza", unit: "Terazza" });
+  await put("attendance", "2026-12-08", { date: "2026-12-08", ids: { ed2: true, tz2: true } });
+  const sv = await call("POST", "/api/staff", { headers: G, body: { action: "save", username: "pel-ch", name: "Pelatih Ch", password: "rahasia123", perm: { absen: true }, units: ["Chevalier PIK 2"] } });
+  assert.equal(sv.status, 200, JSON.stringify(sv.body));
+  const lg = await call("POST", "/api/staff", { body: { action: "login", club: "garuda", username: "pel-ch", password: "rahasia123" }, ip: "3.3.3.9" });
+  const H = { "X-Dojang-Token": lg.body.token };
+  const get = async () => { const b = (await call("GET", "/api/staff", { headers: H })).body; return (b.attendance || b.data.attendance).find((x) => x.id === "2026-12-08"); };
+  assert.deepEqual((await get()).ids, { ed2: "terazza" }, "centang lama diisi unitnya, murid unit lain tidak dikirim");
+  const w = await call("POST", "/api/staff", { headers: H, body: { action: "write", coll: "attendance", id: "2026-12-08", patch: true, data: { date: "2026-12-08", ids: { ed2: "terazza|chevalier pik 2" } } } });
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  assert.deepEqual((await get()).ids, { ed2: "terazza|chevalier pik 2" });
 });
 
 test("klien: masa cuti (riwayat & sekarang) tidak dihitung bolos dan tidak ditagih", () => {

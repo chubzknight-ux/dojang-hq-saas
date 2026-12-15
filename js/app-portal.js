@@ -132,12 +132,12 @@ function renderParentPortal() {
   const sk = computeStudentSkills(d.sk, evList);
   const since = d.sejak || "0000-00-00";
   const sesSince = attList.filter((x) => String(x.id || "") >= since);
-  const attRate = sesSince.length ? sesSince.filter((x) => x.hadir).length / sesSince.length : 0;
+  const attRate = sesSince.length ? Math.round((sesSince.filter((x) => x.hadir).length / sesSince.length) * 100) / 100 : 0; // dibulatkan seperti di admin
   const evSince = evList.filter((x) => String(x.date || x.id || "") >= since);
   const r = [];
   evSince.forEach((x) => getAllEvalScoresFromEntry(x).forEach((val) => r.push(val)));
   const scRate = r.length ? r.reduce((p, c) => p + c, 0) / r.length / 5 : 0;
-  const pct = sesSince.length || r.length ? Math.round((scRate * 0.7 + attRate * 0.3) * 100) : Number(d.pct) || 0;
+  const pct = sesSince.length || r.length ? Math.round((scRate * 0.7 + attRate * 0.3) * 100) : 0; // d.pct tersimpan bisa usang; admin juga menghitung ulang
   const attTotal = attList.length ? Math.round((attList.filter((x) => x.hadir).length / attList.length) * 100) : 0;
   const isLunas = isStudentPaidForMonth(payList, ymNow, [sid, d.id, data.id, portalId]),
     // bulan ini libur latihan dan dibebaskan dari iuran (diatur admin lewat pengumuman libur)

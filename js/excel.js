@@ -213,6 +213,14 @@ function xlsxSheets() {
     on = (o) => Object.keys(o || {}).filter((k) => o[k]),
     by = (k) => (a, b) => String(k(b)).localeCompare(String(k(a))),
     h = (id, en, w, t) => ({ h: T(id, en), w, t });
+  const sesi = unitSesi(all, A, Um, J),
+    // unit tempat murid latihan hari itu (murid 2 unit: bukan selalu unit utamanya)
+    unHadir = (id, a) => {
+      const s = byId.get(id);
+      if (!s) return "";
+      const di = hadirDi(a.ids[id], unitKeys(s), sesi.get(String(a.id).slice(0, 10)));
+      return unitsOf(s).filter((u) => di.includes(unitKey(u))).join(" + ") || s.unit;
+    };
   const rawNote = new Map(__rawStudents.filter(Boolean).map((d) => [d.id, d.note])), // s._note berisi teks pengganti bila kosong
     hadir = new Map();
   A.forEach((a) => on(a.ids).forEach((k) => hadir.set(k, (hadir.get(k) || 0) + 1)));
@@ -272,7 +280,7 @@ function xlsxSheets() {
   const absen = {
     name: T("Absensi", "Attendance"),
     cols: [h("Tanggal", "Date", 13, "date"), h("Nama yang hadir", "Present", 28), h("Unit", "Unit", 20)],
-    rows: [...A].sort(by((a) => a.id)).flatMap((a) => on(a.ids).map((k) => [String(a.id).slice(0, 10), nm(k), un(k)]).sort((p, q) => p[2].localeCompare(q[2]) || p[1].localeCompare(q[1]))),
+    rows: [...A].sort(by((a) => a.id)).flatMap((a) => on(a.ids).map((k) => [String(a.id).slice(0, 10), nm(k), unHadir(k, a)]).sort((p, q) => p[2].localeCompare(q[2]) || p[1].localeCompare(q[1]))),
   };
 
   const note = (v) => {
