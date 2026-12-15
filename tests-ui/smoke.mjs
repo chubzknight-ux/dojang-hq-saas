@@ -3,6 +3,7 @@
 // form, portal orang tua, dan halaman publik. Gagal bila ada: error JavaScript, dialog tak terduga, API 5xx, atau teks rusak
 // ("NaN", "undefined", "[object Object]", "Rp-"). Jalankan: node --experimental-sqlite tests-ui/smoke.mjs  (butuh: npm i playwright)
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -110,6 +111,32 @@ await go("umum", "all", "ed=null");
 for (const iurF of ["all", "paid", "unpaid"]) await go("iur", "all", `iurF='${iurF}'`);
 await go("iur", "Chevalier PIK 2", "iurF='all'");
 await go("rkp", "Terazza", ymShift(0));
+
+// ---- unduh Excel: file sah, dan "kata sandi" di lembar Portal Orang Tua benar-benar diterima server ----
+where = "unduh Excel";
+await page.evaluate(() => { curUnit = "Terazza"; cur = "dat"; draw(); });
+{
+  const keep = await page.evaluate(() => [curUnit, ym, iurRange].join("|"));
+  const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), page.click('[data-a="expXls"]')]).catch((e) => [bad(where, "tidak terunduh: " + e.message)]);
+  if (dl) {
+    const buf = fs.readFileSync(await dl.path());
+    if (process.env.XLSX_OUT) fs.writeFileSync(process.env.XLSX_OUT, buf);
+    if (!/\.xlsx$/.test(dl.suggestedFilename()) || buf.readUInt32LE(0) !== 0x04034b50) bad(where, "bukan file .xlsx");
+  }
+  if ((await page.evaluate(() => [curUnit, ym, iurRange].join("|"))) !== keep) bad(where, "pilihan unit / bulan di layar ikut berubah");
+  const r = await page.evaluate(async () => {
+    const sh = xlsxSheets(), out = [];
+    if (/\bNaN\b|\bundefined\b|\[object Object\]/.test(JSON.stringify(sh))) out.push("teks rusak di isi Excel");
+    for (const row of sh[1].rows) {
+      const id = new URL(row[4]).searchParams.get("portal");
+      const x = await fetch("/api/portal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "verify", id, name: row[5] }) });
+      if (!x.ok) out.push("kata sandi portal ditolak untuk " + row[0] + " (" + x.status + ")");
+    }
+    if (sh[1].rows.length !== S.length) out.push("jumlah murid di lembar portal salah");
+    return out;
+  });
+  r.forEach((x) => bad(where, x));
+}
 
 // ---- portal orang tua & halaman publik ----
 const token = await page.evaluate(() => localStorage.getItem("dojang_atok"));
