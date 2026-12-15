@@ -78,6 +78,11 @@ await page.evaluate(async () => {
   await new Promise((r) => setTimeout(r, 1500));
 });
 
+// Analisa Video (js/app-video.js) tidak boleh ikut terunduh saat aplikasi dibuka; setelah dimuat, layar aslinya ikut diuji
+where = "muat Analisa Video";
+if (await page.evaluate(() => typeof pmState !== "undefined")) bad(where, "app-video.js sudah dimuat sebelum menu Analisa Video dibuka");
+await page.evaluate(() => { cur = "ana"; draw(); });
+await page.waitForFunction(() => typeof pmState !== "undefined" && /anaMode|Analisa Video|Video Analysis/.test(document.getElementById("app").innerHTML) && !/Memuat Analisa Video/.test(document.getElementById("app").innerHTML), null, { timeout: 15000 }).catch((e) => bad(where, "layar Analisa Video tidak tampil: " + e.message));
 const views = await page.evaluate(() => Object.keys(V));
 const units = await page.evaluate(() => ["all", ...getUnits()]);
 const textBad = async (tag) => {

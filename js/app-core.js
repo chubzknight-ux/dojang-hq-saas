@@ -1416,6 +1416,16 @@ function anaDeviceText(an) {
     );
   return { good: g, grow: w };
 }
+// Label sudut kamera hasil analisa video (dipakai fmtEvalNote: laporan admin, pelatih, dan Portal Orang Tua)
+function viewLbl(v) {
+  return (
+    {
+      depan: T("dari depan", "front"),
+      samping: T("dari samping", "side"),
+      belakang: T("dari belakang badan", "from behind"),
+    }[v] || T("otomatis", "auto")
+  );
+}
 function fmtEvalNote(val) {
   if (!val || typeof val !== "object") return "";
   const n = String(val.n || "");
