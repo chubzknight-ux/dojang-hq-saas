@@ -6683,7 +6683,7 @@ function loadPart(src) {
       document.head.appendChild(s);
     }));
 }
-const loadVideo = () => loadPart("/js/app-video.js?v=1");
+const loadVideo = () => loadPart("/js/app-video.js?v=c4f23ec7");
 let videoLoadErr = false;
 // Tampilan sementara sampai app-video.js selesai dimuat; app-video.js lalu mengganti V.ana dan V.tlg dengan aslinya.
 const videoStub = (view) => () => {
@@ -6736,7 +6736,7 @@ document.addEventListener("click", async (e) => {
   b.disabled = true;
   toast(T("Menyiapkan Excel...", "Preparing Excel..."));
   try {
-    await loadPart("/js/excel.js?v=2");
+    await loadPart("/js/excel.js?v=4dc85425");
     await unduhExcel();
     toast(T("Excel diunduh", "Excel downloaded"));
   } catch (x) {
@@ -6749,7 +6749,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest('[data-a="cetakLap"]');
   if (!b) return;
   try {
-    await Promise.all([loadPart("/js/pdf.js?v=3"), loadPart("/js/cetak.js?v=7")]);
+    await Promise.all([loadPart("/js/pdf.js?v=865d74ad"), loadPart("/js/cetak.js?v=cab931eb")]);
     bukaCetak(b.dataset.id || "");
   } catch (x) {
     console.warn("cetak", x);

@@ -1,0 +1,12 @@
+{
+  "name": "dojang-hq-saas",
+  "private": true,
+  "description": "Dojang HQ: aplikasi manajemen dojang Taekwondo (Cloudflare Pages + D1). Tanpa build step dan tanpa dependensi.",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "test": "node --test",
+    "test:ui": "node --experimental-sqlite tests-ui/smoke.mjs",
+    "versi": "node tools/versi.mjs",
+    "dev": "node --experimental-sqlite tools-panduan/server.mjs . saas 8788"
+  }
+}
