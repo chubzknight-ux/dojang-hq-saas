@@ -1437,8 +1437,50 @@ V.sa = function () {
         })
         .join("")
     : `<p class="mu">${T("Belum ada dojang klien terdaftar. Klik tombol + Tambah Dojang Klien di atas untuk membuat akun dojang pertama.", "No client dojangs registered yet. Click + Add Client Dojang above to create your first dojang account.")}</p>`;
-  return `${langBarHtml()}<div class="hero" style="background:linear-gradient(105deg,#0E1430 0 65%,#1D3FA6 65% 100%)"><div class="hl"><div><span>👑 SaaS Control Center · Dojang HQ</span><h1>Panel Super Admin</h1><p>${T("Kelola seluruh dojang klien, akun Username + PIN, masa aktif langganan & update aplikasi terpusat.", "Manage all client dojangs, Username + PIN credentials, subscription expiry & centralized app updates.")}</p></div></div><div class="hr"><span>${T("Total Klien", "Total Clients")}</span><b>${__saClubs.length} Dojang</b><small>${totActiveClubs} ${T("aktif", "active")} · ${totStudents} ${T("total murid", "total students")}</small></div></div><div class="kpis"><div class="kpi"><strong>${__saClubs.length}</strong>${T("Total Dojang Klien", "Total Client Dojangs")}</div><div class="kpi"><strong>${totActiveClubs}</strong>${T("Langganan Aktif", "Active Subscriptions")}</div><div class="kpi"><strong>${totStudents}</strong>${T("Total Murid Platform", "Total Platform Students")}</div></div><div class="top"><h2>🏢 ${T("Daftar Dojang Klien", "Client Dojangs List")}</h2><button class="btn" data-a="newClub">+ ${T("Tambah Dojang Klien", "Add Client Dojang")}</button></div>${formHtml}<div class="sec">${clubRows}</div>`;
+  return `${langBarHtml()}<div class="hero" style="background:linear-gradient(105deg,#0E1430 0 65%,#1D3FA6 65% 100%)"><div class="hl"><div><span>👑 SaaS Control Center · Dojang HQ</span><h1>Panel Super Admin</h1><p>${T("Kelola seluruh dojang klien, akun Username + PIN, masa aktif langganan & update aplikasi terpusat.", "Manage all client dojangs, Username + PIN credentials, subscription expiry & centralized app updates.")}</p></div></div><div class="hr"><span>${T("Total Klien", "Total Clients")}</span><b>${__saClubs.length} Dojang</b><small>${totActiveClubs} ${T("aktif", "active")} · ${totStudents} ${T("total murid", "total students")}</small></div></div><div class="kpis"><div class="kpi"><strong>${__saClubs.length}</strong>${T("Total Dojang Klien", "Total Client Dojangs")}</div><div class="kpi"><strong>${totActiveClubs}</strong>${T("Langganan Aktif", "Active Subscriptions")}</div><div class="kpi"><strong>${totStudents}</strong>${T("Total Murid Platform", "Total Platform Students")}</div></div><div class="top"><h2>🏢 ${T("Daftar Dojang Klien", "Client Dojangs List")}</h2><button class="btn" data-a="newClub">+ ${T("Tambah Dojang Klien", "Add Client Dojang")}</button></div>${formHtml}<div class="sec">${clubRows}</div>${healthHtml()}`;
 };
+// Kesehatan sistem (Super Admin): pengaturan Cloudflare yang kurang / salah, dari /api/health (tanpa nilai rahasia)
+const healthState = { at: 0, busy: false, data: null, err: "" };
+function healthLoad() {
+  if (healthState.busy) return;
+  healthState.busy = true;
+  healthState.at = Date.now();
+  fetch("/api/health", { headers: __hdr(), cache: "no-store" })
+    .then((r) => r.json())
+    .then((d) => {
+      healthState.data = d;
+      healthState.err = d && d.checks ? "" : T("Tidak bisa membaca pemeriksaan.", "Could not read the checks.");
+    })
+    .catch(() => {
+      healthState.err = T("Server tidak bisa dihubungi.", "Server unreachable.");
+    })
+    .finally(() => {
+      healthState.busy = false;
+      if (cur === "sa") draw();
+    });
+}
+function healthHtml() {
+  if (!healthState.at || Date.now() - healthState.at > 10 * 60e3) setTimeout(healthLoad, 0);
+  const d = healthState.data,
+    checks = (d && d.checks) || [];
+  const bad = checks.filter((c) => !c.ok && c.wajib).length;
+  const rows = checks
+    .map(
+      (c) =>
+        `<div class="row"><span>${c.ok ? "✅" : c.wajib ? "❌" : "⚠️"} <b>${esc(c.id)}</b> <span class="mu">${esc(c.pesan)}</span></span></div>`,
+    )
+    .join("");
+  return `<div class="sec" id="healthCard"><div class="top" style="margin:0 0 8px"><h2 style="margin:0">🩺 ${T("Kesehatan sistem", "System health")}${checks.length ? (bad ? ` <span class="pill warn">${bad} ${T("perlu diperbaiki", "need fixing")}</span>` : ` <span class="pill ok">${T("Siap", "Ready")}</span>`) : ""}</h2><button class="btn ghost" data-a="healthReload" ${healthState.busy ? "disabled" : ""}>${healthState.busy ? "⏳" : "↻"} ${T("Periksa lagi", "Check again")}</button></div>${healthState.err ? `<p style="color:var(--rd)">${esc(healthState.err)}</p>` : ""}${rows || (healthState.err ? "" : `<p class="mu">${T("Memeriksa...", "Checking...")}</p>`)}<p class="mu" style="margin:10px 0 0;font-size:13px">${T("Untuk pemantau uptime (mis. UptimeRobot), pantau alamat /api/health: balasan 200 berarti aplikasi & database jalan.", "For uptime monitors (e.g. UptimeRobot), watch /api/health: a 200 reply means the app & database are up.")}</p></div>`;
+}
+document.addEventListener(
+  "click",
+  (e) => {
+    if (!(e.target.closest && e.target.closest('[data-a="healthReload"]'))) return;
+    e.stopImmediatePropagation();
+    healthLoad();
+  },
+  true,
+);
 V.upd = function () {
   if (__role !== "superadmin" || __club) return V.dash();
   return `${langBarHtml()}<div class="top"><div><h1>🚀 ${T("Update Aplikasi SaaS (Terpusat)", "Centralized SaaS App Update")}</h1><span class="mu">${T("Sekali update ke main, seluruh dojang klien otomatis mendapat versi terbaru.", "Once updated to main, all client dojangs automatically receive the latest version.")}</span></div></div><div class="sec"><div class="f" style="margin-bottom:10px"><div><label>GitHub Personal Access Token</label><input id="ghTok" type="password" placeholder="github_pat_..." value="" autocomplete="off"><span class="mu" style="font-size:12px">${T("Token tidak disimpan di perangkat. Pakai token khusus repo ini dengan masa berlaku pendek.", "The token is not stored on this device. Use a token limited to this repo with a short expiry.")}</span></div><div><label>${T("Judul Commit (opsional)", "Commit Title (optional)")}</label><input id="ghTitle" type="text"></div></div><label>${T("Tempel Kode HTML Update", "Paste Update HTML Code")}</label><textarea id="ghPkg" rows="8" placeholder="<!DOCTYPE html>..."></textarea><div id="ghRes" style="margin-top:10px"></div><p style="margin-top:12px"><button class="btn" data-a="ghRun" data-mode="pr">🔀 ${T("Kirim sebagai Pull Request (cek dulu sebelum merge)", "Send as Pull Request (review before merging)")}</button></p><p class="mu" style="margin:6px 0 0;font-size:12.5px">${T("Update tidak lagi langsung menimpa main: kode yang ditempel bisa berasal dari salinan lama dan menghapus perubahan terbaru. Periksa PR-nya di GitHub, lalu merge.", "Updates no longer overwrite main directly: pasted code may come from an older copy and erase recent changes. Review the PR on GitHub, then merge.")}</p></div>`;
@@ -2770,6 +2812,28 @@ V.dash = () => {
   const _alertHtml = _flag.length
     ? `<div class="sec"><h2>⚠️ ${T("Perlu dihubungi", "Needs follow-up")} (${_flag.length})</h2><p class="mu" style="margin:0 0 6px">${T("Tidak hadir di 2 sesi latihan terakhir unitnya", "Absent from the last 2 training sessions of their unit")}</p>${_flag.map((f) => `<div class="row"><span><span class="dot" style="background:${f.s.c}"></span><b>${f.s.n}</b>${curUnit === "all" ? ` <span class="pill">${esc(f.s.unit)}</span>` : ""} <span class="mu">(${f.d})</span></span>${ROLE !== "owner" ? "" : wan(f.s.wa) ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${wan(f.s.wa)}?text=${encodeURIComponent(_waMsg(f.s))}">${T("Hubungi via WA", "Contact via WA")}</a>` : `<span class="mu">${T("No. WA kosong", "No WA number")}</span>`}</div>`).join("")}</div>`
     : "";
+  // Ulang tahun 7 hari ke depan (murid aktif di unit yang dipilih). Admin bisa mengirim ucapan lewat WA di hari H.
+  const _ultah = ultahList(activeS(), ymd(), 7);
+  const _ultahWa = (u) =>
+    isEN()
+      ? `Happy ${u.usia}th birthday to ${u.s._n}! 🎂 Wishing good health, joy, and lots of success in training. Warm regards from the whole ${CN()} family 🥋`
+      : `Selamat ulang tahun ke-${u.usia} untuk ananda ${u.s._n}! 🎂 Semoga sehat selalu, bahagia, dan makin semangat berlatih. Salam hangat dari keluarga besar ${CN()} 🥋`;
+  const _ultahKapan = (u) =>
+    u.dalam === 0 ? `<b>${T("Hari ini 🎉", "Today 🎉")}</b>` : u.dalam === 1 ? T("Besok", "Tomorrow") : esc(fmtTgl(u.tgl));
+  const _ultahHtml = _ultah.length
+    ? `<div class="sec" id="ultahCard"><h2>🎂 ${T("Ulang tahun 7 hari ke depan", "Birthdays in the next 7 days")} (${_ultah.length})</h2>${_ultah
+        .map(
+          (u) =>
+            `<div class="row"><span><span class="dot" style="background:${u.s.c}"></span><b>${u.s.n}</b>${curUnit === "all" ? ` <span class="pill">${esc(u.s.unit)}</span>` : ""} <span class="mu">${_ultahKapan(u)} · ${T("genap " + u.usia + " tahun", "turns " + u.usia)}</span></span>${
+              ROLE !== "owner" || u.dalam !== 0
+                ? ""
+                : wan(u.s.wa)
+                  ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${wan(u.s.wa)}?text=${encodeURIComponent(_ultahWa(u))}">${T("Kirim ucapan via WA", "Send wishes via WA")}</a>`
+                  : `<span class="mu">${T("No. WA kosong", "No WA number")}</span>`
+            }</div>`,
+        )
+        .join("")}</div>`
+    : "";
   const _lb = localStorage.getItem("dojang_last_backup");
   const _bd = _lb ? Math.floor((Date.now() - new Date(_lb)) / 864e5) : null;
   const _backupNote =
@@ -2816,7 +2880,7 @@ V.dash = () => {
     need() +
     hero +
     _um +
-    `<div class="kpis"><div class="kpi kpi-go" role="button" tabindex="0" data-v="mur"><strong>${n}</strong>${T("Murid aktif", "Active students")}${cutiN ? ` (+${cutiN} ${T("cuti", "on leave")})` : ""}</div><div class="kpi kpi-go" role="button" tabindex="0" data-v="abs"><strong>${w.length ? w[w.length - 1] + "%" : "–"}</strong>${T("Hadir latihan terakhir", "Last session attendance")}${as.length ? ` <span class="mu">(${esc(fmtTgl(String(as[as.length - 1].id || "")))})</span>` : ""}</div>${ROLE !== "owner" ? "" : `<div class="kpi kpi-go" role="button" tabindex="0" data-v="iur" data-ui="iurUnpaid"><strong>${n - paid}</strong>${T("Iuran", "Tuition")} ${ym} ${T("belum lunas", "unpaid")}</div>`}<div class="kpi${ROLE === "owner" ? " kpi-go" : ""}"${ROLE === "owner" ? ' role="button" tabindex="0" data-v="uji"' : ""}><strong>${rd.length}</strong>${T("Siap diuji sabuk", "Ready for belt test")}</div></div>${_alertHtml}${ROLE !== "owner" ? "" : _backupNote}<div class="sec"><h2>${T("Sebaran sabuk", "Belt distribution")} (${esc(unitLabel())})</h2>${n ? `<div class="belt">${dd.map((x) => `<i style="width:${(x[1] / n) * 100}%;background:${x[2]}"></i>`).join("")}</div><div class="legend">${dd.map((x) => `<span><span class="dot" style="background:${x[2]}"></span>${x[0]} ${x[1]}</span>`).join("")}</div>` : `<p class="mu">${T("Semua murid di unit ini sedang cuti.", "All students in this unit are currently on leave.")}</p>`}</div><div class="${rd.length ? "grid" : "grid1"}"><div class="sec"><h2>${T("Kehadiran latihan terakhir", "Recent session attendance")}</h2>${w.length ? `<div class="bars" style="padding-top:20px">${w.map((v) => `<div style="height:${Math.max(v, 3)}%"><span>${v}</span></div>`).join("")}</div><div class="xl">${as.map((x) => `<span>${String(x.id || "").slice(5)}</span>`).join("")}</div>` : `<p class="mu">${T("Belum ada absensi. Catat di menu Absensi.", "No attendance yet. Record it in the Attendance menu.")}</p>`}</div>${rd.length ? `<div class="sec"><h2>${T("Siap diuji naik sabuk", "Ready for belt promotion")}</h2>${rd.map((s) => `<div class="row"><span><span class="dot" style="background:${s.c}"></span>${s.n} ${uTag(s)}<br><span class="mu">${s.b} → ${s.nx}</span></span><button class="btn ghost" data-lid="${s.id}">${T("Lihat laporan", "View report")}</button></div>`).join("")}</div>` : ""}</div>`
+    `<div class="kpis"><div class="kpi kpi-go" role="button" tabindex="0" data-v="mur"><strong>${n}</strong>${T("Murid aktif", "Active students")}${cutiN ? ` (+${cutiN} ${T("cuti", "on leave")})` : ""}</div><div class="kpi kpi-go" role="button" tabindex="0" data-v="abs"><strong>${w.length ? w[w.length - 1] + "%" : "–"}</strong>${T("Hadir latihan terakhir", "Last session attendance")}${as.length ? ` <span class="mu">(${esc(fmtTgl(String(as[as.length - 1].id || "")))})</span>` : ""}</div>${ROLE !== "owner" ? "" : `<div class="kpi kpi-go" role="button" tabindex="0" data-v="iur" data-ui="iurUnpaid"><strong>${n - paid}</strong>${T("Iuran", "Tuition")} ${ym} ${T("belum lunas", "unpaid")}</div>`}<div class="kpi${ROLE === "owner" ? " kpi-go" : ""}"${ROLE === "owner" ? ' role="button" tabindex="0" data-v="uji"' : ""}><strong>${rd.length}</strong>${T("Siap diuji sabuk", "Ready for belt test")}</div></div>${_alertHtml}${_ultahHtml}${ROLE !== "owner" ? "" : _backupNote}<div class="sec"><h2>${T("Sebaran sabuk", "Belt distribution")} (${esc(unitLabel())})</h2>${n ? `<div class="belt">${dd.map((x) => `<i style="width:${(x[1] / n) * 100}%;background:${x[2]}"></i>`).join("")}</div><div class="legend">${dd.map((x) => `<span><span class="dot" style="background:${x[2]}"></span>${x[0]} ${x[1]}</span>`).join("")}</div>` : `<p class="mu">${T("Semua murid di unit ini sedang cuti.", "All students in this unit are currently on leave.")}</p>`}</div><div class="${rd.length ? "grid" : "grid1"}"><div class="sec"><h2>${T("Kehadiran latihan terakhir", "Recent session attendance")}</h2>${w.length ? `<div class="bars" style="padding-top:20px">${w.map((v) => `<div style="height:${Math.max(v, 3)}%"><span>${v}</span></div>`).join("")}</div><div class="xl">${as.map((x) => `<span>${String(x.id || "").slice(5)}</span>`).join("")}</div>` : `<p class="mu">${T("Belum ada absensi. Catat di menu Absensi.", "No attendance yet. Record it in the Attendance menu.")}</p>`}</div>${rd.length ? `<div class="sec"><h2>${T("Siap diuji naik sabuk", "Ready for belt promotion")}</h2>${rd.map((s) => `<div class="row"><span><span class="dot" style="background:${s.c}"></span>${s.n} ${uTag(s)}<br><span class="mu">${s.b} → ${s.nx}</span></span><button class="btn ghost" data-lid="${s.id}">${T("Lihat laporan", "View report")}</button></div>`).join("")}</div>` : ""}</div>`
   );
 };
 // ===== Cuti massal =====

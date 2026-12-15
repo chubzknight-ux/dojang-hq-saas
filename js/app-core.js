@@ -251,6 +251,28 @@ const ageOf = (lahir, fb) => {
   if (t.slice(5) < m[2] + "-" + m[3]) a--;
   return a >= 0 && a < 100 ? a : fb;
 };
+// ==ULTAH-START== (diuji oleh tests/ultah.test.js: blok ini tidak boleh memakai variabel dari luar)
+// Murid yang berulang tahun dalam `days` hari ke depan (hari ini = 0), dari tanggal lahir "YYYY-MM-DD".
+// Lahir 29 Februari dirayakan 28 Februari di tahun bukan kabisat. Hasil: [{ s, tgl, dalam, usia }] urut terdekat lalu nama.
+const ultahList = (list, today, days = 7) => {
+  const rx = /^(\d{4})-(\d{2})-(\d{2})$/, t = rx.exec(String(today || ""));
+  if (!t) return [];
+  const t0 = Date.UTC(+t[1], +t[2] - 1, +t[3]), out = [];
+  const onYear = (y, m, d) => {
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return Date.UTC(y, m - 1, Math.min(d, last));
+  };
+  for (const s of Array.isArray(list) ? list : []) {
+    const b = rx.exec(String((s && s.lahir) || ""));
+    if (!b || +b[2] < 1 || +b[2] > 12 || +b[3] < 1 || +b[3] > 31) continue;
+    let y = +t[1], at = onYear(y, +b[2], +b[3]);
+    if (at < t0) at = onYear(++y, +b[2], +b[3]);
+    const dalam = Math.round((at - t0) / 864e5), usia = y - +b[1];
+    if (dalam <= days && usia > 0 && usia < 100) out.push({ s, tgl: new Date(at).toISOString().slice(0, 10), dalam, usia });
+  }
+  return out.sort((a, b) => a.dalam - b.dalam || String(a.s._n || a.s.n || "").localeCompare(String(b.s._n || b.s.n || "")));
+};
+// ==ULTAH-END==
 const fmtTgl = (t) => {
   try {
     return new Date(String(t) + "T00:00:00").toLocaleDateString(isEN() ? "en-GB" : "id-ID", {

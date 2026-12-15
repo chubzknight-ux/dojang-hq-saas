@@ -62,7 +62,7 @@ await page.evaluate(async () => {
   await S("baru", { n: "Murid Baru", masuk: t, daftar: t });
   await S("cuti", { n: "Murid Cuti", cuti: true, cutiTgl: m1 + "-10", cutiKet: "Sakit" });
   await S("kel", { n: "Murid Berhenti", cuti: true, keluar: true, keluarTgl: m1 + "-15", cutiTgl: m1 + "-15", keluarKet: "Pindah" });
-  await S("khusus", { n: "Tarif Khusus", fee: 100000 });
+  await S("khusus", { n: "Tarif Khusus", fee: 100000, lahir: +t.slice(0, 4) - 10 + (t.slice(4) === "-02-29" ? "-02-28" : t.slice(4)) }); // ulang tahun hari ini (kartu 🎂 di Dashboard)
   await S("nol", { n: "Tarif Nol", fee: 0 });
   await S("sek", { n: "Anak Sekolah", unit: "SD Harapan", kls: "5A" });
   await S("tanpa", { n: "Tanpa Data Lengkap", unit: undefined, daftar: undefined, wa: undefined, ortu: undefined });
