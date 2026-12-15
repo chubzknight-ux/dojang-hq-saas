@@ -94,7 +94,14 @@ document.addEventListener("click", async (e) => {
     const pName = (document.getElementById("pe_parent")?.value || "").trim() || T("Orang Tua Murid", "Student Parent");
     const sName = (document.getElementById("pe_student")?.value || "").trim();
     const comment = (document.getElementById("pe_comment")?.value || "").trim();
-    const deviceTok = reviewKey("");
+    const ptoks = parentTokens();
+    if (!ptoks)
+      return toast(
+        T(
+          "Ulasan hanya untuk orang tua murid: buka Portal Orang Tua dan ketik nama anak dulu di HP ini.",
+          "Reviews are for parents only: open the Parent Portal and type your child's name on this phone first.",
+        ),
+      );
     const docId = "";
     const payload = {
       type: "coach_eval",
@@ -111,8 +118,8 @@ document.addEventListener("click", async (e) => {
     try {
       const res = await fetch("/api/coach", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "save_eval", clubId: CLUB_ID, key: deviceTok, data: payload }),
+        headers: { "content-type": "application/json", "X-Portal-Token": ptoks },
+        body: JSON.stringify({ action: "save_eval", clubId: CLUB_ID, data: payload }),
       });
       const rd = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(rd.error || res.status);
@@ -142,15 +149,7 @@ $("#app").innerHTML =
   `<div class="sec"><h2>${T("Memuat Profil & Form Evaluasi Pelatih...", "Loading Coach Profile & Evaluation Form...")}</h2><p class="mu">${T("Mohon tunggu sebentar.", "Please wait a moment.")}</p></div>`;
 fetch("/api/coach?club=" + encodeURIComponent(CLUB_ID), {
   cache: "no-store",
-  headers: (() => {
-    try {
-      const m = JSON.parse(localStorage.getItem("dojang_portal_tok") || "{}"),
-        t = Object.values(m)[0];
-      return t ? { "X-Portal-Token": t } : {};
-    } catch (e) {
-      return {};
-    }
-  })(),
+  headers: parentTokens() ? { "X-Portal-Token": parentTokens() } : {},
 })
   .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
   .then((data) => {

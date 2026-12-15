@@ -7,7 +7,8 @@
 //   pelatih     → /api/staff   (hanya murid di unitnya, tanpa iuran & nomor WA)
 //   orang tua   → /api/portal  (hanya anaknya / saudara kandung, perlu token verifikasi nama anak)
 //   tanpa login → hanya panduan cara pakai
-// Chatbot hanya membaca. Nomor WA tidak pernah dikirim ke layanan AI.
+// Chatbot hanya membaca. Nomor WA tidak pernah dikirim ke layanan AI. Untuk layanan AI di luar Cloudflare (Claude / Gemini)
+// nama anak juga disamarkan (lihat _mask.js).
 // GRATIS: pertanyaan umum (belum bayar, jarang hadir, siap ujian, jadwal, jumlah murid, pengumuman) dijawab langsung
 // dari data tanpa AI. Pertanyaan lain memakai Workers AI (kuota gratis harian Cloudflare); layanan AI berbayar
 // (Claude/Gemini) hanya dipakai bila CHAT_PROVIDER diisi dengan sengaja.
@@ -24,6 +25,7 @@ import * as portalApi from "./portal.js";
 import { llmChat, chatProvider } from "./_llm.js";
 import { liburOn, unitSesi, inCuti, iuranBulan, iuranMode, feeParts, joinYmd } from "./_libur.js";
 import { helpText, searchHelp } from "./_help.js";
+import { makeMask, namesOf } from "./_mask.js";
 
 const BELTS = ["Putih", "Kuning", "Kuning strip", "Hijau", "Hijau strip", "Biru", "Biru strip", "Merah", "Merah strip 1", "Merah strip 2", "Hitam"];
 const MAX_TURNS = 12, MAX_MSG = 1500, MAX_STUDENTS = 600;
@@ -34,13 +36,26 @@ const belt = bi => BELTS[Math.max(0, Math.min(10, Number(bi) || 0))];
 const truthyIds = ids => !ids ? [] : Array.isArray(ids) ? ids.map(String) : Object.keys(ids).filter(k => ids[k]);
 const unitsOf = st => [st.unit || "Utama", ...(Array.isArray(st.unit2) ? st.unit2 : [])].map(u => s(u, 40));
 
-// Panggil endpoint lain dengan header login yang sama (tanpa If-None-Match supaya selalu dapat isi)
+// Panggil endpoint lain dengan header login yang sama. Jawaban terakhir disimpan sebentar di memori worker bersama ETag-nya:
+// pertanyaan berikutnya cukup memeriksa nomor revisi data klub (304) dan memakai data yang sama, bukan membaca ulang
+// seluruh data klub untuk setiap pesan.
+const apiCache = new Map(), API_CACHE_MAX = 16;
 async function callApi(mod, request, env, path, names) {
   const h = new Headers();
-  for (const n of names) { const v = request.headers.get(n); if (v) h.set(n, v); }
+  const parts = [path];
+  for (const n of names) { const v = request.headers.get(n); if (v) { h.set(n, v); parts.push(n + "=" + v); } }
   const ip = request.headers.get("CF-Connecting-IP"); if (ip) h.set("CF-Connecting-IP", ip);
+  const key = parts.join("|"), c = apiCache.get(key);
+  if (c) h.set("If-None-Match", c.tag);
   const res = await mod.onRequestGet({ request: new Request(new URL(path, request.url), { headers: h }), env });
+  if (res.status === 304 && c) return { status: 200, body: c.body };
   const body = await res.json().catch(() => null);
+  const tag = res.headers.get("ETag");
+  apiCache.delete(key);
+  if (res.status === 200 && tag && body) {
+    apiCache.set(key, { tag, body });
+    if (apiCache.size > API_CACHE_MAX) apiCache.delete(apiCache.keys().next().value);
+  }
   return { status: res.status, body };
 }
 const ADMIN_H = ["X-Dojang-Admin-Token", "X-Dojang-User", "X-Dojang-Pin", "X-Target-Club"];
@@ -403,7 +418,15 @@ export async function onRequestPost({ request, env }) {
   const ctx = w.role === "admin" || w.role === "pelatih" ? clubContext(w.role, w.data, today)
     : w.role === "ortu" ? portalContext(w.data, today)
     : w.role === "superadmin" ? superContext(w.data) : "";
-  const out = await llmChat(env, { system: systemPrompt(w.role, ctx, today), messages: msgs, max: 900 });
+  // Layanan AI di luar Cloudflare (Claude / Gemini): nama anak disamarkan dulu dan dikembalikan di jawaban.
+  // Workers AI (bawaan) berjalan di Cloudflare yang sama dengan database, jadi datanya tidak disamarkan.
+  // Matikan dengan CHAT_MASK_NAMES=0 bila memang dikehendaki.
+  const prov = chatProvider(env);
+  const mask = (prov === "claude" || prov === "gemini") && String(env.CHAT_MASK_NAMES || "") !== "0" && w.data
+    ? (({ kids, adults }) => makeMask(kids, adults))(namesOf(w.role, w.data)) : null;
+  const sys = systemPrompt(w.role, mask ? mask.data(ctx) : ctx, today) +
+    (mask && mask.size ? `\n\nNama murid di DATA disamarkan (Murid001, Murid002, ...). Pakai nama samaran itu apa adanya; sistem menggantinya kembali dengan nama asli.` : "");
+  const out = await llmChat(env, { system: sys, messages: mask ? msgs.map(m => ({ ...m, content: mask.question(m.content) })) : msgs, max: 900 });
   if (out.err || !out.text) return J({ ok: true, reply: offlineReply(q, /kuota|quota|limit/i.test(out.err || "") ? "quota" : "down"), offline: true, note: out.err || "kosong" });
-  return J({ ok: true, reply: out.text.slice(0, 6000), role: w.role });
+  return J({ ok: true, reply: (mask ? mask.unmask(out.text) : out.text).slice(0, 6000), role: w.role });
 }

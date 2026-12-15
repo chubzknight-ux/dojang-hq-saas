@@ -1,4 +1,4 @@
-import { b64, unb64, b64u, randBytes, sameStr, pbkdf2, sha256, hmac, signToken, readToken, clubState, ipOf } from "./_util.js";
+import { b64, unb64, b64u, randBytes, sameStr, pbkdf2, sha256, hex, hmac, signToken, readToken, clubState, ipOf, wibToday } from "./_util.js";
 
 export const J = (d, s = 200) =>
   new Response(JSON.stringify(d), {
@@ -187,7 +187,36 @@ export const logicalId = (coll, id) => {
   return NS.has(coll) && s.includes("@") ? s.slice(s.indexOf("@") + 1) : s;
 };
 // Koleksi yang tidak boleh diubah lewat API umum (punya jalur khusus dan berisi kata sandi / catatan internal)
-export const PROTECTED = new Set(["staff", "staff_rl", "clubs", "audit_log", "champion", "champion_foto", "champion_pr", "jurus", "invoices", "billing_settings", "ai_usage", "techlog", "pose_cfg"]);
+export const PROTECTED = new Set(["staff", "staff_rl", "clubs", "audit_log", "champion", "champion_foto", "champion_pr", "jurus", "invoices", "billing_settings", "ai_usage", "techlog", "pose_cfg", "club_rev", "sa_cache"]);
+
+// ===== Nomor revisi data per klub =====
+// Setiap simpan / hapus data klub (putDoc, delDoc, mergeIds) menaikkan satu angka di baris "club_rev/<klub>".
+// Sinkron berkala (/api/all, /api/staff, /api/portal, /api/coach) cukup membaca angka ini: bila sama dengan yang dipegang
+// aplikasi, server langsung membalas 304 tanpa membaca ratusan baris data klub (hemat kuota baca D1 dan CPU).
+// Data yang ditulis di luar jalur ini (mis. lewat konsol D1) tetap terbaca paling lambat REV_TTL kemudian.
+const REV_TTL = 10 * 60000;
+export async function bumpRev(env, clubId) {
+  if (!clubId) return;
+  await env.DB.prepare(
+    "INSERT INTO docs(coll,id,data) VALUES('club_rev',?1,'{\"r\":1}') " +
+    "ON CONFLICT(coll,id) DO UPDATE SET data=json_set(docs.data,'$.r',coalesce(json_extract(docs.data,'$.r'),0)+1)"
+  ).bind(clubId).run();
+}
+export async function clubRev(env, clubId) {
+  const r = await env.DB.prepare("SELECT json_extract(data,'$.r') AS r FROM docs WHERE coll='club_rev' AND id=?").bind(clubId || "").first();
+  return r ? Number(r.r) || 0 : 0;
+}
+// ETag dari revisi klub + hal lain yang ikut menentukan isi balasan (data klub, akun, tanggal hari ini).
+// Revisi dibaca SEBELUM data, jadi perubahan yang terjadi di tengah jalan selalu terlihat di sinkron berikutnya.
+export async function revTag(env, request, clubId, extra) {
+  const rev = await clubRev(env, clubId);
+  const tag = '"v' + hex((await sha256([rev, Math.floor(Date.now() / REV_TTL), wibToday(), JSON.stringify(extra === undefined ? null : extra)].join("|"))).slice(0, 12)) + '"';
+  const inm = (request.headers.get("If-None-Match") || "").replace(/^W\//, "");
+  return { tag, hit: inm === tag };
+}
+export const notModified = (tag, headers) => new Response(null, { status: 304, headers: { "cache-control": "no-store", ETag: tag, ...(headers || {}) } });
+export const jsonTagged = (obj, tag, headers) =>
+  new Response(JSON.stringify(obj), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store", ETag: tag, ...(headers || {}) } });
 
 // Koleksi data klub yang boleh ditulis lewat API umum /api/docs (sama dengan yang dipakai aplikasi admin).
 // Nama koleksi lain ditolak, supaya API tidak bisa dipakai sebagai tempat simpan data sembarang.
@@ -223,12 +252,44 @@ export async function putDoc(env, clubId, coll, id, obj) {
   if (sid !== id) {   // buang salinan lama milik klub ini supaya tidak dobel
     await env.DB.prepare("DELETE FROM docs WHERE coll=? AND id=? AND json_extract(data,'$.clubId')=?").bind(coll, id, clubId).run();
   }
+  await bumpRev(env, clubId);
   return true;
 }
 export async function delDoc(env, clubId, coll, id) {
   const sid = storeId(clubId, coll, id);
   await env.DB.prepare("DELETE FROM docs WHERE coll=? AND id=? AND json_extract(data,'$.clubId')=?").bind(coll, sid, clubId).run();
   if (sid !== id) await env.DB.prepare("DELETE FROM docs WHERE coll=? AND id=? AND json_extract(data,'$.clubId')=?").bind(coll, id, clubId).run();
+  await bumpRev(env, clubId);
+}
+
+// Gabungkan centang absensi / iuran SECARA ATOMIK di database (satu pernyataan SQL).
+// Dulu: baca dokumen, gabungkan di server, tulis ulang. Bila dua pelatih (atau pelatih dan admin) mencentang
+// tanggal yang sama hampir bersamaan, salah satu centang bisa hilang. Sekarang database sendiri yang menggabungkan.
+//   top : kolom teratas lain (mis. date, month) yang ditimpa
+//   ids : {idMurid: nilai} digabung ke data.ids
+//   sub : {kolom: {kunci: objek | null}} mis. amt (nominal per murid): tiap kunci diganti utuh, null = dihapus
+// Mengembalikan false bila id itu milik klub lain.
+export async function mergeIds(env, clubId, coll, id, top, ids, sub) {
+  const cur = await getDoc(env, clubId, coll, id);
+  if (cur && cur.foreign) return false;
+  // data lama tanpa awalan klub: pindahkan dulu ke id berawalan, baru digabung
+  if (cur && cur.legacy && !(await putDoc(env, clubId, coll, id, cur.data))) return false;
+  const sid = storeId(clubId, coll, id);
+  const base = { ...(top || {}), clubId, ids: { ...(ids || {}) } };
+  const subs = Object.entries(sub || {});
+  for (const [k, v] of subs) base[k] = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null));
+  // nilai yang diganti utuh dibuang dulu (null), lalu ditempel: json_patch menggabungkan objek bertingkat
+  const drop = {}, put = { ...(top || {}), clubId };
+  for (const k of Object.keys(top || {})) if (top[k] && typeof top[k] === "object") drop[k] = null;
+  for (const [k, v] of subs) { drop[k] = Object.fromEntries(Object.keys(v).map(x => [x, null])); put[k] = base[k]; }
+  const r = await env.DB.prepare(
+    "INSERT INTO docs(coll,id,data) VALUES(?1,?2,?3) ON CONFLICT(coll,id) DO UPDATE SET data=" +
+    "json_set(json_patch(json_patch(docs.data,?4),?5),'$.ids',json_patch(CASE WHEN json_type(docs.data,'$.ids')='object' THEN json_extract(docs.data,'$.ids') ELSE '{}' END,?6)) " +
+    "WHERE json_extract(docs.data,'$.clubId')=?7"
+  ).bind(coll, sid, JSON.stringify(base), JSON.stringify(drop), JSON.stringify(put), JSON.stringify(ids || {}), clubId).run();
+  if (r && r.meta && r.meta.changes === 0) return false;
+  await bumpRev(env, clubId);
+  return true;
 }
 // Ambil semua dokumen satu koleksi (atau beberapa) milik klub, id sudah dibersihkan, versi berawalan menang atas versi lama
 // colls = null → semua koleksi klub kecuali yang PROTECTED (satu query saja)

@@ -867,7 +867,8 @@ function finish(){
   if(S.activeT<3&&!S.reps.length){box.className='absen';box.textContent='Latihan terlalu singkat, belum masuk absen';return;}
   box.className='absen';box.textContent='⏳ Mengirim absen…';
   const uid=(Date.now().toString(36)+Math.random().toString(36).slice(2,8)).slice(0,20);
-  sendAbsen({sid:KID.id,rec:{action:'result',sid:KID.id,uid,t:Date.now(),ex:cur,exName:e.name,hasil:main,skor:score,bintang:st,foto:S.snap||''}})
+  // foto posisi terbaik hanya dikirim ke pelatih bila orang tua sudah memberi izin foto/video (centang di data murid)
+  sendAbsen({sid:KID.id,rec:{action:'result',sid:KID.id,uid,t:Date.now(),ex:cur,exName:e.name,hasil:main,skor:score,bintang:st,foto:KID.foto?S.snap||'':''}})
     .then(ok=>{box.className='absen '+(ok?'ok':'bad');box.textContent=ok?'✅ Sudah absen! Pelatih bisa lihat hasilmu':'⚠️ Absen belum terkirim (internet?). Nanti dicoba lagi otomatis';
       if(ok&&st>=1)TODAY.push({sid:KID.id,ex:cur,skor:score});});
 }
@@ -1051,7 +1052,7 @@ function rekapWa(){
 async function loadFoto(btn){
   btn.disabled=true;btn.textContent='⏳';
   try{const r=await fetch('/api/champion?mode=foto&id='+encodeURIComponent(btn.dataset.k),{headers:staffHeaders()||{}});const j=await r.json();
-    if(j.foto){const img=new Image();img.src=j.foto;btn.parentElement.querySelector('.ph').appendChild(img);btn.remove();}else btn.textContent='Foto sudah tidak ada';}
+    if(j.foto){const img=new Image();img.src=j.foto;btn.parentElement.querySelector('.ph').appendChild(img);btn.remove();}else btn.textContent=j.noConsent?'Tanpa izin foto':'Foto sudah tidak ada';}
   catch(e){btn.disabled=false;btn.textContent='📷 Coba lagi';}
 }
 

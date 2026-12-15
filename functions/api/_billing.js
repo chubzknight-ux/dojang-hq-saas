@@ -100,15 +100,36 @@ export async function markPaid(env, invId, via, extra) {
   ).bind(JSON.stringify(rest), invId).run();
   const changed = r && r.meta ? r.meta.changes : 1;
   if (!changed) return { already: true, invoice: await loadInvoice(env, invId) };
-  const club = await loadClubRow(env, inv.clubId);
-  if (!club) return { error: "Klub tidak ditemukan.", invoice: paid };
-  const today = wibToday();
-  const base = club.expiresAt && String(club.expiresAt) > today ? String(club.expiresAt) : today;
-  const expiresAt = addMonths(base, inv.months);
-  const { id: _i, ...clubData } = club;
-  const next = { ...clubData, expiresAt, plan: inv.planName || inv.plan || club.plan, status: "active" };
-  await env.DB.prepare("INSERT OR REPLACE INTO docs(coll,id,data) VALUES('clubs',?,?)").bind(club.id, JSON.stringify(next)).run();
-  return { ok: true, invoice: paid, expiresAt };
+  // Perpanjang masa aktif klub. Hanya kolom masa aktif, paket, dan status yang diubah (json_set), dengan syarat masa aktif
+  // belum diubah orang lain sejak dibaca: dua tagihan yang dikonfirmasi bersamaan sama-sama memperpanjang, dan suntingan
+  // Super Admin lain di data klub (nama, logo, PIN) tidak tertimpa.
+  // Klub yang DITANGGUHKAN Super Admin tetap ditangguhkan (pembayaran tidak membatalkan keputusan itu); "suspended": true
+  // memberi tahu layar Super Admin supaya mengaktifkannya sendiri bila memang perlu.
+  for (let i = 0; i < 5; i++) {
+    const club = await loadClubRow(env, inv.clubId);
+    if (!club) return { error: "Klub tidak ditemukan.", invoice: paid };
+    const today = wibToday(), was = club.expiresAt == null ? null : String(club.expiresAt);
+    const base = was && was > today ? was : today;
+    const expiresAt = addMonths(base, inv.months);
+    const suspended = club.status === "suspended";
+    const r2 = await env.DB.prepare(
+      "UPDATE docs SET data=json_set(data,'$.expiresAt',?1,'$.plan',?2,'$.status',?3) WHERE coll='clubs' AND id=?4 AND " +
+      "coalesce(json_extract(data,'$.expiresAt'),'') = coalesce(?5,'')"
+    ).bind(expiresAt, inv.planName || inv.plan || club.plan || "", suspended ? "suspended" : "active", club.id, was).run();
+    if (!r2 || !r2.meta || r2.meta.changes) return { ok: true, invoice: paid, expiresAt, ...(suspended ? { suspended: true } : {}) };
+  }
+  return { error: "Data klub sedang diubah. Coba konfirmasi lagi.", invoice: paid };
+}
+
+// Ubah beberapa kolom tagihan tanpa menulis ulang seluruhnya, hanya bila statusnya masih salah satu dari "from".
+// Dipakai "Saya sudah transfer" dan "Tolak": tidak bisa membalik tagihan yang baru saja dikonfirmasi lunas.
+export async function patchInvoice(env, id, from, fields) {
+  const args = [], sets = [];
+  for (const [k, v] of Object.entries(fields)) { sets.push("'$." + k + "',json(?)"); args.push(JSON.stringify(v)); }
+  const r = await env.DB.prepare(
+    `UPDATE docs SET data=json_set(data,${sets.join(",")}) WHERE coll='invoices' AND id=? AND coalesce(json_extract(data,'$.status'),'') IN (${from.map(() => "?").join(",")})`
+  ).bind(...args, id, ...from).run();
+  return !r || !r.meta || r.meta.changes > 0;
 }
 
 export const publicInvoice = inv => inv && ({

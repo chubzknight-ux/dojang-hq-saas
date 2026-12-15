@@ -1,7 +1,7 @@
-import { J } from "./_auth.js";
+import { J, rlBump } from "./_auth.js";
 import { ownerOf, userFromToken, scopeOf, loadClub, clubInfo, hitLimit } from "./staff.js";
 import { clip, wibToday, dateOf, NOSTORE } from "./_util.js";
-import { tokenIds } from "./portal.js";
+import { kidsOfToken } from "./portal.js";
 
 // ===== Champion: PR latihan di rumah (cek form via kamera) + absen PR =====
 // Anak / orang tua : header X-Portal-Token (token hasil verifikasi nama anak di Portal Orang Tua, domain yang sama)
@@ -39,27 +39,25 @@ export function itemsFor(pr, sid, date) {
   return out;
 }
 const FOTO_DAYS = 60;
+// Foto lebih dari FOTO_DAYS hari dihapus PASTI sekali sehari (dulu acak 5% per kiriman, jadi klub yang jarang
+// mengirim bisa menyimpan foto anak jauh lebih lama). Penanda harian memakai pembatas atomik, jadi hanya satu permintaan yang menyapu.
+async function sweepFoto(env, now) {
+  try {
+    if ((await rlBump(env, "chf-sweep", 864e5)) !== 1) return;
+    await env.DB.prepare("DELETE FROM docs WHERE coll='champion_foto' AND json_extract(data,'$.date')<?").bind(dateOf(now - FOTO_DAYS * 864e5)).run();
+  } catch (e) { /* membersihkan tidak boleh mengganggu kiriman anak */ }
+}
 const okDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ""));
 
+// Foto hanya disimpan untuk anak yang punya izin foto/video dari orang tua (centang "foto" di data murid, sama dengan Analisa Video)
+const fotoOk = d => !!(d && d.foto && d.foto !== "false");
 async function kidCtx(env, request) {
-  const ids = await tokenIds(env, request.headers.get("X-Portal-Token"));
-  if (!ids || !ids.length) return { error: "verify", status: 401 };
-  const list = ids.slice(0, 20);
-  const ph = list.map(() => "?").join(",");
-  const rs = await env.DB.prepare(`SELECT id,data FROM docs WHERE coll='students' AND lower(id) IN (${ph})`).bind(...list).all();
-  const kids = [];
-  let clubId = "";
-  for (const r of rs.results) {
-    let d; try { d = JSON.parse(r.data); } catch (e) { continue; }
-    if (!d.clubId) continue;
-    if (!clubId) clubId = d.clubId;
-    if (d.clubId !== clubId) continue;
-    kids.push({ id: r.id, n: d.n || r.id, unit: d.unit || "Utama", cuti: !!d.cuti });
-  }
-  if (!kids.length) return { error: "verify", status: 401 };
-  const c = await loadClub(env, clubId);
+  const t = await kidsOfToken(env, request.headers.get("X-Portal-Token"));
+  if (!t) return { error: "verify", status: 401 };
+  const kids = t.kids.map(d => ({ id: d.id, n: d.n || d.id, unit: d.unit || "Utama", cuti: !!d.cuti, foto: fotoOk(d) }));
+  const c = await loadClub(env, t.clubId);
   if (c.error) return { error: c.error, status: c.status };
-  return { clubId, club: c.club, kids };
+  return { clubId: t.clubId, club: c.club, kids };
 }
 
 async function staffCtx(env, request) {
@@ -146,6 +144,13 @@ export async function onRequestGet({ request, env }) {
     let d; try { d = JSON.parse(row.data); } catch (e) { return J({ foto: "" }); }
     if (d.clubId !== s.clubId) return J({ error: "forbidden" }, 403);
     if (s.scope && !s.scope.ids.has(String(d.sid))) return J({ error: "forbidden" }, 403);
+    // izin foto dicabut setelah foto diambil: foto tidak ditampilkan lagi dan langsung dihapus
+    const st = await env.DB.prepare("SELECT data FROM docs WHERE coll='students' AND id=?").bind(String(d.sid)).first();
+    let sd = null; try { sd = st && JSON.parse(st.data); } catch (e) { /* anggap tanpa izin */ }
+    if (!sd || sd.clubId !== s.clubId || !fotoOk(sd)) {
+      await env.DB.prepare("DELETE FROM docs WHERE coll='champion_foto' AND id=?").bind(id).run();
+      return J({ foto: "", noConsent: true });
+    }
     return J({ foto: d.foto || "" });
   }
 
@@ -173,7 +178,7 @@ export async function onRequestPost({ request, env }) {
     if (ts > now + 600e3 || ts < now - 3 * 864e5) ts = now;
     const date = dateOf(ts);
     const id = `${k.clubId}__${date}__${kid.id}__${uid}`.slice(0, 200);
-    const foto = typeof b.foto === "string" && b.foto.startsWith("data:image/jpeg;base64,") && b.foto.length < 120000 ? b.foto : "";
+    const foto = kid.foto && typeof b.foto === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(b.foto) && b.foto.length < 120000 ? b.foto : "";
     const pr = await getPR(env, k.clubId);
     const doc = {
       clubId: k.clubId, date, ts, sid: kid.id, n: kid.n, unit: kid.unit,
@@ -185,11 +190,8 @@ export async function onRequestPost({ request, env }) {
     if (foto) {
       await env.DB.prepare("INSERT OR REPLACE INTO docs(coll,id,data) VALUES('champion_foto',?,?)")
         .bind(id, JSON.stringify({ clubId: k.clubId, sid: kid.id, date, foto })).run();
-      if (Math.random() < 0.05) {   // bersih-bersih foto lama milik klub ini
-        const old = dateOf(now - FOTO_DAYS * 864e5);
-        await env.DB.prepare("DELETE FROM docs WHERE coll='champion_foto' AND json_extract(data,'$.clubId')=? AND json_extract(data,'$.date')<?").bind(k.clubId, old).run();
-      }
     }
+    await sweepFoto(env, now);
     return new Response(JSON.stringify({ ok: true, date }), { headers: { "content-type": "application/json", ...NOSTORE } });
   }
 

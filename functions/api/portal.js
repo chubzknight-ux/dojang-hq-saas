@@ -1,6 +1,6 @@
-import { J, clubRows, authenticate, getDoc } from "./_auth.js";
+import { J, clubRows, authenticate, getDoc, revTag, notModified } from "./_auth.js";
 import { clubInfo, hitLimit, ageOf } from "./staff.js";
-import { wibToday, signToken, readToken } from "./_util.js";
+import { wibToday, signToken, readToken, clubState, famKey } from "./_util.js";
 import { liburOf, bebasIuran, attSessions, unitsOf, iuranBulan, iuranMode, feeParts } from "./_libur.js";
 
 // ===== Pengaman Portal Orang Tua =====
@@ -38,26 +38,33 @@ function nameMatches(typed, fullName, sid) {
   return f.split(" ").includes(t);
 }
 const NEED = () => Response.json({ error: "verify", need: "name" }, { status: 401, headers: { "Cache-Control": "no-store" } });
-const cleanWaP = s => String(s || "").replace(/\D/g, "").replace(/^0/, "62");
-const famKey = st => {
-  const w = cleanWaP(st && st.wa);
-  if (w.length >= 9) return "wa:" + w;
-  const o = String((st && st.ortu) || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-  return o.length >= 3 ? "ortu:" + o : "";
-};
-async function findStudent(env, rawId) {
-  let row = await env.DB.prepare("SELECT id, data FROM docs WHERE coll='students' AND id=?").bind(rawId).first();
-  if (!row) row = await env.DB.prepare("SELECT id, data FROM docs WHERE coll='students' AND lower(id)=lower(?)").bind(rawId).first();
-  if (!row) return null;
-  try { return { id: row.id, ...JSON.parse(row.data) }; } catch (e) { return null; }
+const parse = row => { try { return { id: row.id, ...JSON.parse(row.data) }; } catch (e) { return null; } };
+// Cari murid dari ID di tautan portal. ID persis didahulukan. Tautan lama bisa berbeda huruf besar/kecil: bila klubnya
+// sudah diketahui (dari token), pencarian itu hanya di klub tersebut; bila belum, hanya dipakai kalau hasilnya tunggal,
+// supaya "Alya" di satu klub tidak pernah membuka "alya" di klub lain.
+async function findStudent(env, rawId, clubId) {
+  const row = await env.DB.prepare("SELECT id, data FROM docs WHERE coll='students' AND id=?").bind(rawId).first();
+  if (row) { const st = parse(row); return st && (!clubId || st.clubId === clubId) ? st : null; }
+  const rs = clubId
+    ? await env.DB.prepare("SELECT id, data FROM docs WHERE json_extract(data,'$.clubId')=? AND coll='students' AND lower(id)=lower(?) LIMIT 2").bind(clubId, rawId).all()
+    : await env.DB.prepare("SELECT id, data FROM docs WHERE coll='students' AND lower(id)=lower(?) LIMIT 2").bind(rawId).all();
+  return rs.results.length === 1 ? parse(rs.results[0]) : null;
 }
+const DEF_CLUB = id => ({ id: id || "default", name: "Dojang HQ", headCoach: "Kepala Pelatih", logo: "" });
 async function clubOf(env, clubId) {
   const clubRow = clubId ? await env.DB.prepare("SELECT id, data FROM docs WHERE coll='clubs' AND id=?").bind(clubId).first() : null;
-  const club = clubRow ? { id: clubRow.id, ...JSON.parse(clubRow.data) } : { id: clubId || "default", name: "Dojang HQ", headCoach: "Kepala Pelatih", logo: "" };
-  let blocked = false;
-  if (club.status === "suspended") blocked = true;
-  if (club.expiresAt && String(club.expiresAt) < new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10)) blocked = true;
-  return { club, blocked };
+  const club = (clubRow && parse(clubRow)) || DEF_CLUB(clubId);
+  return { club, blocked: !!clubState(club) };
+}
+// Murid yang boleh dibuka token portal (Champion, Tebak Jurus): hanya di klub yang tertulis di token
+// (token portal selalu memuat klubnya sejak awal), dicari lewat index klub, bukan seluruh tabel murid.
+export async function kidsOfToken(env, tok, max = 20) {
+  const td = await tokenData(env, tok);
+  if (!td || !td.club || !td.ids.length) return null;
+  const list = td.ids.slice(0, max);
+  const rs = await env.DB.prepare(`SELECT id,data FROM docs WHERE json_extract(data,'$.clubId')=? AND coll='students' AND lower(id) IN (${list.map(() => "?").join(",")})`).bind(td.club, ...list).all();
+  const kids = rs.results.map(parse).filter(d => d && d.clubId === td.club);
+  return kids.length ? { clubId: td.club, kids } : null;
 }
 
 // POST /api/portal {action:"verify", id, name} → {ok, token, ids}
@@ -92,39 +99,29 @@ export async function onRequestGet({ request, env }) {
   const rawId = String(new URL(request.url).searchParams.get("id") || "").trim().replace(/^\/+|\/+$/g, "");
   if (!rawId) return J({ error: "id required" }, 400);
 
-  const cleanWa = s => String(s || "").replace(/\D/g, "").replace(/^0/, "62");
-  const fKey = st => {
-    const w = cleanWa(st && st.wa);
-    if (w.length >= 9) return "wa:" + w;
-    const o = String((st && st.ortu) || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (o.length >= 3) return "ortu:" + o;
-    return "";
-  };
-
   // Admin yang sudah masuk boleh langsung (Admin klub hanya untuk klubnya); selain itu wajib token hasil verifikasi nama anak.
   // Jawabannya sama untuk ID yang ada maupun tidak, supaya ID tidak bisa ditebak.
   const isAdminReq = request.headers.get("X-Dojang-Admin-Token") || request.headers.get("X-Dojang-Pin");
-  let adminAuth = null;
+  let adminAuth = null, td = null;
   if (isAdminReq) {
     adminAuth = await authenticate(env, request);
     if (!adminAuth.ok) return J({ error: adminAuth.error }, adminAuth.status);
   } else {
-    const ids = await tokenIds(env, request.headers.get("X-Portal-Token"));
-    if (!ids || !ids.includes(rawId.toLowerCase())) return NEED();
+    td = await tokenData(env, request.headers.get("X-Portal-Token"));
+    if (!td || !td.ids.includes(rawId.toLowerCase())) return NEED();
   }
 
-  const st = await findStudent(env, rawId);
+  // token orang tua hanya berlaku di klub tempat nama anak diverifikasi
+  const st = await findStudent(env, rawId, (td && td.club) || (adminAuth && adminAuth.role !== "superadmin" ? adminAuth.clubId : ""));
   if (!st) return adminAuth ? J({ error: "not found" }, 404) : NEED();
   const clubId = st.clubId || "";
   if (adminAuth && adminAuth.role !== "superadmin" && adminAuth.clubId !== clubId) return J({ error: "forbidden" }, 403);
 
-  const clubRow = clubId ? await env.DB.prepare("SELECT id, data FROM docs WHERE coll='clubs' AND id=?").bind(clubId).first() : null;
-  const club = clubRow ? { id: clubRow.id, ...JSON.parse(clubRow.data) } : { id: clubId || "default", name: "Dojang HQ", headCoach: "Kepala Pelatih", logo: "" };
-  if (club.status === "suspended") return J({ error: "Portal dojang ini sedang tidak aktif." }, 402);
-  if (club.expiresAt) {
-    const today = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-    if (String(club.expiresAt) < today) return J({ error: "Portal dojang ini sedang tidak aktif." }, 402);
-  }
+  const { club, blocked } = await clubOf(env, clubId);
+  if (blocked) return J({ error: "Portal dojang ini sedang tidak aktif." }, 402);
+  // data klub belum berubah sejak dibuka terakhir di HP ini: 304 tanpa membaca 9 koleksi klub
+  const { tag, hit } = await revTag(env, request, clubId, ["portal", st.id, club]);
+  if (hit) return notModified(tag);
 
   const rows = await clubRows(env, clubId, ["students", "attendance", "payments", "evaluations", "classes", "pengumuman", "tc", "tc_absen", "units"]);
   const by = c => rows.filter(r => r.coll === c).map(r => ({ id: r.id, ...r.d }));
@@ -168,9 +165,9 @@ export async function onRequestGet({ request, env }) {
   const iuran = { ym: ymNow, mode, full: rNow.full, amt: rNow.amt, why: rNow.why, off: rNow.off, days: rNow.days,
     ...(fee.length > 1 ? { parts: (rNow.parts || []).map(p => ({ u: p.u, full: p.full, amt: p.amt, why: p.why, off: p.off, days: p.days })) } : {}) };
 
-  const fk = fKey(st);
+  const fk = famKey(st);
   const siblings = fk
-    ? students.filter(s => s.id !== st.id && !s.cuti && fKey(s) === fk).map(s => ({ id: s.id, n: s.n, unit: s.unit || "Utama" }))
+    ? students.filter(s => s.id !== st.id && !s.cuti && famKey(s) === fk).map(s => ({ id: s.id, n: s.n, unit: s.unit || "Utama" }))
     : [];
 
   // hanya data yang ditampilkan di portal orang tua (tanpa nomor WA & data internal lain)
@@ -220,6 +217,6 @@ export async function onRequestGet({ request, env }) {
         });
     })()
   }), {
-    headers: { "content-type": "application/json", "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate", "Pragma": "no-cache", "Expires": "0" }
+    headers: { "content-type": "application/json", "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate", "Pragma": "no-cache", "Expires": "0", ETag: tag }
   });
 }
