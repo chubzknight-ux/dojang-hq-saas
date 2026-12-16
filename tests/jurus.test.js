@@ -121,3 +121,65 @@ test("API: peringkat seri diurutkan siapa yang LEBIH DULU mencapai skor itu; log
   assert.equal(sa.status, 200);
   assert.equal(sa.body.log.length, 3);
 });
+
+test("cocok nama link kelas: nama lengkap didahulukan, satu kata hanya bila unik", async () => {
+  const { findByName } = await import("../functions/api/jurus.js");
+  const S = [{ id: "a", n: "Budi Santoso" }, { id: "b", n: "Budi" }, { id: "c", n: "Citra Ayu" }, { id: "d", n: "Ayu Lestari" }, { id: "e", n: "Muhammad Rizki" }];
+  assert.equal(findByName(S, "budi").kid.id, "b");              // nama lengkap "Budi" persis
+  assert.equal(findByName(S, " BUDI  santoso! ").kid.id, "a");
+  assert.equal(findByName(S, "Citra").kid.id, "c");              // satu kata, hanya satu murid
+  assert.ok(findByName(S, "Ayu").many);                          // dimiliki dua murid
+  assert.ok(findByName(S, "Muhammad").none);                     // kata umum tidak cukup
+  assert.equal(findByName(S, "rizki").kid.id, "e");
+  assert.ok(findByName(S, "").none);
+  assert.ok(findByName(S, "Zaki").none);
+});
+
+test("API link kelas: anak masuk dengan nama, skor tercatat atas namanya, token hanya untuk Tebak Jurus", { skip: !HAS_SQLITE }, async () => {
+  const w = await world();
+  w.put("students", "g1", { clubId: "garuda", n: "Budi Santoso", bi: 1, unit: "A" });
+  w.put("students", "g2", { clubId: "garuda", n: "Citra Ayu", bi: 3, unit: "B" });
+  w.put("students", "g3", { clubId: "garuda", n: "Ayu Lestari", bi: 0 });
+  w.put("students", "g4", { clubId: "garuda", n: "Dedi Keluar", bi: 0, cuti: true, keluar: "2026-01-01" });
+  w.put("students", "m1", { clubId: "macan", n: "Eka Macan", bi: 0 });
+  const masuk = (club, name) => w.call("POST", "/api/jurus", { body: { action: "masuk", club, name } });
+
+  const info = await w.call("GET", "/api/jurus?mode=klub&club=garuda");
+  assert.equal(info.status, 200);
+  assert.ok(info.body.club && !info.body.kids && !info.body.students);
+  assert.equal((await w.call("GET", "/api/jurus?mode=klub&club=tidak-ada")).status, 404);
+
+  const budi = await masuk("garuda", "budi");                    // satu kata unik
+  assert.equal(budi.status, 200);
+  assert.deepEqual(budi.body.kid, { id: "g1", n: "Budi Santoso", unit: "A", geup: 9 });
+  assert.equal((await masuk("garuda", "Ayu")).status, 409);      // dua murid
+  assert.equal((await masuk("garuda", "Citra Ayu")).body.kid.id, "g2");
+  assert.equal((await masuk("garuda", "Dedi Keluar")).status, 404);   // sudah berhenti
+  assert.equal((await masuk("garuda", "Eka Macan")).status, 404);     // murid klub lain
+  assert.equal((await masuk("tidak-ada", "Budi")).status, 404);
+
+  const H = { "X-Jurus-Token": budi.body.token };
+  const me = await w.call("GET", "/api/jurus?mode=kid", { headers: H });
+  assert.equal(me.status, 200);
+  assert.deepEqual(me.body.kids.map(k => k.id), ["g1"]);
+  assert.equal((await w.call("POST", "/api/jurus", { headers: H, body: { sid: "g1", geup: 9, skor: 130, uid: "link0001" } })).status, 200);
+  assert.equal((await w.call("POST", "/api/jurus", { headers: H, body: { sid: "g2", geup: 7, skor: 10, uid: "link0002" } })).status, 403);
+  const top = await w.call("GET", "/api/jurus?mode=top&geup=9", { headers: H });
+  assert.deepEqual(top.body.top, [{ n: "Budi S.", skor: 130 }]);
+
+  // tidak membuka Portal Orang Tua / Champion, dan token palsu ditolak
+  for (const p of ["/api/portal", "/api/champion?mode=kid"]) {
+    const r = await w.call("GET", p, { headers: { "X-Portal-Token": budi.body.token } });
+    assert.ok(r.status >= 400, p);
+  }
+  assert.equal((await w.call("GET", "/api/jurus?mode=kid", { headers: { "X-Jurus-Token": budi.body.token + "x" } })).status, 401);
+
+  // pelatih melihat skor atas nama murid
+  const admin = await w.login("garuda", "pin-garuda-1");
+  const log = await w.call("GET", "/api/jurus?mode=staff", { headers: admin });
+  assert.deepEqual(log.body.log.map(x => [x.sid, x.skor]), [["g1", 130]]);
+
+  // murid berhenti setelah masuk: token tidak berlaku lagi
+  w.put("students", "g1", { clubId: "garuda", n: "Budi Santoso", bi: 1, unit: "A", cuti: true, keluar: "2026-12-01" });
+  assert.equal((await w.call("GET", "/api/jurus?mode=kid", { headers: H })).status, 401);
+});

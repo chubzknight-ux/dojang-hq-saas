@@ -26,10 +26,10 @@ export async function tokenIds(env, tok) {
 // Nama dicocokkan tanpa membedakan huruf besar/kecil, tanda baca, dan spasi.
 // Diterima: nama lengkap, atau salah satu kata dari nama (minimal 3 huruf), kecuali kata umum seperti "Muhammad".
 const COMMON = new Set(["muhammad", "muhamad", "mohammad", "mohamad", "mochammad", "mochamad", "muhammed", "moh", "muh", "mhd"]);
-const norm = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+export const norm = s => String(s || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 // Kata yang terlihat di ID murid (tautan portal, mis. "alya-putri" dari data lama / impor) bukan rahasia:
 // kata seperti itu tidak cukup sendirian, orang tua harus mengetik nama lengkap.
-function nameMatches(typed, fullName, sid) {
+export function nameMatches(typed, fullName, sid) {
   const t = norm(typed), f = norm(fullName);
   if (!t || !f) return false;
   if (t === f) return true;

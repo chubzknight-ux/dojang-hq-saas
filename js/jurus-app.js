@@ -177,6 +177,9 @@ const $=i=>document.getElementById(i);
 const raw=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
 const keep=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 let TOKEN='',CLUB={},KIDS=[],KID=null,geup=10,timer=null,seen={},DEMO=false;
+// link kelas dari pelatih (/jurus?klub=<kode>): anak mengetik namanya sendiri, skor dicatat atas namanya
+const LINK=String(qs.get('klub')||'').trim().toLowerCase().replace(/[^a-z0-9_-]+/g,'-').replace(/^-|-$/g,'');
+const authH=(tok=TOKEN,link=!!LINK)=>link?{'X-Jurus-Token':tok}:{'X-Portal-Token':tok};
 // skor yang gagal terkirim (sinyal putus) disimpan di HP dan dikirim ulang saat halaman dibuka lagi
 const PKEY='jurus_pending';
 const pending=()=>{try{const a=JSON.parse(raw(PKEY)||'[]');return Array.isArray(a)?a:[]}catch(e){return []}};
@@ -237,8 +240,8 @@ async function flushPending(){
   const left=[];
   for(const p of pending()){
     // token lama bisa sudah kedaluwarsa: pakai token yang baru dipakai bila anaknya sama
-    const tok=KIDS.some(k=>String(k.id).toLowerCase()===String(p.rec.sid).toLowerCase())?TOKEN:p.tok;
-    try{await api('',{method:'POST',headers:{'content-type':'application/json','X-Portal-Token':tok},body:JSON.stringify(p.rec)})}
+    const tok=!!p.link===!!LINK&&KIDS.some(k=>String(k.id).toLowerCase()===String(p.rec.sid).toLowerCase())?TOKEN:p.tok;
+    try{await api('',{method:'POST',headers:{'content-type':'application/json',...authH(tok,!!p.link)},body:JSON.stringify(p.rec)})}
     catch(e){if(!e.status||e.status>=500||e.status===429)left.push(p)}
   }
   setPending(left);
@@ -253,7 +256,8 @@ function home(){
   <select id="g" aria-label="${T('Pilih geup','Choose geup')}">${options}</select><button class="go" id="go">${T('MULAI','START')}</button>`+(DEMO?`<a class="btn ghost" href="/jurus?pelatih=1">📋 ${T('Log Tebak Jurus','Tebak Jurus log')}</a>`:`
   <h3>🏆 ${T('Peringkat','Leaderboard')} Geup ${geup} - ${belt(geup)}</h3><div class="card" id="top"><div class="row mu">${T('Memuat…','Loading…')}</div></div>
   <p class="mu">${T('Nama dan skor dicatat untuk pelatih. Di peringkat hanya tampil nama depan dan inisial.','Your name and score are recorded for your coach. The leaderboard shows only first name and initial.')}</p>
-  <a class="btn ghost" href="/?portal=${encodeURIComponent(KID.id)}">← ${T('Portal Orang Tua','Parent Portal')}</a>`);
+  ${LINK?gantiBtn():`<a class="btn ghost" href="/?portal=${encodeURIComponent(KID.id)}">← ${T('Portal Orang Tua','Parent Portal')}</a>`}`);
+  bindGanti();
   app.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{setKid(KIDS[+b.dataset.k]);home()});
   $('g').onchange=e=>{geup=+e.target.value;home()};
   $('go').onclick=start;
@@ -262,7 +266,7 @@ function home(){
 async function loadTop(){
   const box=$('top');
   try{
-    const j=await api('?mode=top&geup='+geup,{headers:{'X-Portal-Token':TOKEN}});
+    const j=await api('?mode=top&geup='+geup,{headers:authH()});
     box.innerHTML=j.top.map((r,i)=>`<div class="row"><span>${i+1}. ${esc(r.n)}</span><b>${r.skor}</b></div>`).join('')||`<div class="row mu">${T('Belum ada skor. Jadi yang pertama!','No scores yet. Be the first!')}</div>`;
   }catch(e){box.innerHTML=`<div class="row mu">${T('Peringkat belum bisa dimuat.','Leaderboard is unavailable right now.')}</div>`}
 }
@@ -306,8 +310,8 @@ function finish(game){
   if(game.over)return;game.over=true;
   clearInterval(timer);
   app.innerHTML=header()+`<h2>${esc(DEMO?T('Mode coba','Practice mode'):KID.n)}<br>${game.score} ${T('poin','points')}</h2><p class="mu" id="stat"></p>
-  <button class="go" id="again">${T('Main lagi','Play again')}</button>${DEMO?'':`<button id="share">📤 ${T('Bagikan skor','Share score')}</button>`}`;
-  $('again').onclick=home;
+  <button class="go" id="again">${T('Main lagi','Play again')}</button>${DEMO?'':`<button id="share">📤 ${T('Bagikan skor','Share score')}</button>`}${LINK?gantiBtn(true):''}`;
+  $('again').onclick=home;bindGanti();
   if(DEMO){$('stat').textContent=T('Mode coba: skor tidak dicatat.','Practice mode: score not recorded.');return}
   $('share').onclick=()=>{
     const t=T(`🥋 Aku dapat ${game.score} poin di Tebak Jurus (Geup ${geup} - ${belt(geup)}). Bisa ngalahin?`,`🥋 I scored ${game.score} points in Tebak Jurus (Geup ${geup} - ${belt(geup)}). Can you beat me?`);
@@ -319,16 +323,61 @@ function finish(game){
 async function save(rec,el){
   el.textContent=T('Menyimpan skor…','Saving score…');
   try{
-    await api('',{method:'POST',headers:{'content-type':'application/json','X-Portal-Token':TOKEN},body:JSON.stringify(rec)});
+    await api('',{method:'POST',headers:{'content-type':'application/json',...authH()},body:JSON.stringify(rec)});
     setPending(pending().filter(p=>p.rec.uid!==rec.uid));
     el.textContent=T('✅ Skor tersimpan','✅ Score saved');
   }catch(e){
     // sinyal putus / server sibuk: simpan di HP, dikirim otomatis saat Tebak Jurus dibuka lagi
     const later=!e.status||e.status>=500||e.status===429;
-    if(later&&!pending().some(p=>p.rec.uid===rec.uid))setPending([...pending(),{tok:TOKEN,rec}]);
+    if(later&&!pending().some(p=>p.rec.uid===rec.uid))setPending([...pending(),{tok:TOKEN,rec,...(LINK?{link:1}:{})}]);
     el.innerHTML=`⚠️ ${esc(e.status?errText(e):T('Skor belum terkirim, cek internet.','Score not sent, check your internet.'))}${later?T(' Skor disimpan di HP ini dan dikirim otomatis nanti.',' It is saved on this phone and will be sent later.'):''} <button class="ghost" id="retry">${T('Kirim ulang','Send again')}</button>`;
     el.querySelector('button').onclick=()=>save(rec,el);
   }
+}
+
+/* ---------- link kelas: satu link untuk semua anak di dojang ---------- */
+const LKEY='jurus_link';
+const linkMap=()=>{try{return JSON.parse(raw(LKEY)||'{}')||{}}catch(e){return {}}};
+const setLink=tok=>{const m=linkMap();if(tok)m[LINK]=tok;else delete m[LINK];keep(LKEY,JSON.stringify(m))};
+// HP / tablet yang dipakai bergantian di dojang: anak berikutnya menekan tombol ini lalu mengetik namanya
+const gantiBtn=after=>`<button class="ghost" id="ganti">🔄 ${after?T('Anak lain mau main? Ganti nama','Another student? Change name'):T('Bukan ','Not ')+esc(KID.n)+T('? Ganti nama','? Change name')}</button>`;
+function bindGanti(){const b=$('ganti');if(b)b.onclick=()=>{setLink('');TOKEN='';KIDS=[];KID=null;nameForm()}}
+async function bootLink(){
+  const fail=e=>stop(()=>e.status?errText(e):T('Tidak bisa terhubung. Cek internet lalu coba lagi.','Cannot connect. Check your internet and try again.'),location.href,()=>T('Coba lagi','Try again'));
+  try{CLUB=(await api('?mode=klub&club='+encodeURIComponent(LINK))).club||{}}
+  catch(e){return e.status===404?stop(()=>e.message,'/',()=>'Dojang HQ'):fail(e)}
+  const tok=linkMap()[LINK];
+  if(tok){
+    TOKEN=tok;
+    try{KIDS=(await api('?mode=kid',{headers:authH()})).kids;setKid(KIDS[0]);home();flushPending();return}
+    catch(e){if(e.status!==401)return fail(e);setLink('');TOKEN=''}
+  }
+  nameForm();
+}
+function nameForm(err){
+  clearInterval(timer);
+  const keepName=$('nm')?$('nm').value:'';
+  (redraw=()=>{
+    app.innerHTML=header()+`<p>${T('Ketik <b>namamu</b> untuk mulai. Skormu dicatat untuk pelatih.','Type <b>your name</b> to start. Your score is recorded for your coach.')}</p>
+    <form id="nf" novalidate><input id="nm" type="text" autocomplete="off" autocapitalize="words" maxlength="120" placeholder="${T('Contoh: Budi Santoso','e.g. Budi Santoso')}" aria-label="${T('Nama','Name')}" value="${esc(keepName)}">
+    <p class="mu" id="ne" style="color:#fca5a5;${err?'':'display:none'}">${esc(err||'')}</p><button class="go" type="submit" id="nb">${T('MASUK','ENTER')}</button></form>
+    <a class="btn ghost" href="/jurus?coba=1">${T('Coba dulu (skor tidak dicatat)','Practice first (score not recorded)')}</a>`;
+    $('nf').onsubmit=async ev=>{
+      ev.preventDefault();
+      const name=$('nm').value.trim(),btn=$('nb'),ne=$('ne');
+      if(!name){ne.textContent=T('Isi namamu dulu.','Enter your name first.');ne.style.display='block';return}
+      btn.disabled=true;
+      try{
+        const j=await api('',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'masuk',club:LINK,name})});
+        TOKEN=j.token;setLink(j.token);KIDS=[j.kid];setKid(j.kid);home();flushPending();
+      }catch(e){
+        const en={404:'Name not found at this dojang. Type your full registered name, or ask your coach.',409:'Several students have that name. Type your full name.'};
+        ne.textContent=!e.status?T('Tidak bisa terhubung. Cek internet lalu coba lagi.','Cannot connect. Check your internet and try again.'):LANG==='en'?en[e.status]||errText(e):e.message;
+        ne.style.display='block';btn.disabled=false;
+      }
+    };
+    if(!keepName)setTimeout(()=>{const i=$('nm');if(i)i.focus()},0);
+  })();
 }
 
 /* ---------- log untuk admin & pelatih ---------- */
@@ -350,7 +399,8 @@ async function bootStaff(){
   const units=[...new Set([...j.log,...j.belum].map(x=>x.unit))].sort();
   (redraw=()=>{
   const chosen=$('u')?$('u').value:'';
-  app.innerHTML=header()+`<select id="u" aria-label="${T('Saring unit','Filter by unit')}"><option value="">${T('Semua unit','All units')}</option>${units.map(u=>`<option>${esc(u)}</option>`).join('')}</select><div id="out"></div><a class="btn ghost" href="/jurus?coba=1">${T('Coba kuisnya (skor tidak dicatat)','Try the quiz (score not recorded)')}</a><a class="btn ghost" href="/">← Dojang HQ</a>`;
+  const link=location.origin+'/jurus?klub='+encodeURIComponent(CLUB.id||'');
+  app.innerHTML=header()+(CLUB.id?`<h3>🔗 ${T('Link kelas untuk anak','Class link for students')}</h3><div class="card"><div class="row" style="flex-direction:column"><span class="mu">${T('Bagikan satu link ini ke semua murid (grup WA kelas, atau buka di tablet dojang). Anak mengetik namanya sendiri, skornya tercatat di sini atas namanya.','Share this one link with all students (class WhatsApp group, or open it on the dojang tablet). Students type their own name; scores are recorded here under their name.')}</span><b style="word-break:break-all">${esc(link)}</b></div></div><button class="go" id="cpLink">📋 ${T('Salin link','Copy link')}</button><button class="ghost" id="waLink">💬 ${T('Kirim ke grup WA','Send to WhatsApp group')}</button>`:'')+`<select id="u" aria-label="${T('Saring unit','Filter by unit')}"><option value="">${T('Semua unit','All units')}</option>${units.map(u=>`<option>${esc(u)}</option>`).join('')}</select><div id="out"></div><a class="btn ghost" href="/jurus?coba=1">${T('Coba kuisnya (skor tidak dicatat)','Try the quiz (score not recorded)')}</a><a class="btn ghost" href="/">← Dojang HQ</a>`;
   const when=ts=>new Date(ts).toLocaleString(T('id-ID','en-GB'),{timeZone:'Asia/Jakarta',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
   const draw=()=>{
     const u=$('u').value,log=j.log.filter(x=>!u||x.unit===u),belum=j.belum.filter(x=>!u||x.unit===u);
@@ -362,8 +412,11 @@ async function bootStaff(){
   };
   $('u').value=chosen;
   $('u').onchange=draw;draw();
+  const msg=T(`🥋 Tebak Jurus ${CLUB.name||''}\nKuis istilah taekwondo sesuai sabukmu. Buka link ini, ketik namamu, lalu main. Skormu tercatat untuk pelatih!\n${link}`,`🥋 Tebak Jurus ${CLUB.name||''}\nTaekwondo terms quiz for your belt. Open this link, type your name, and play. Your score is recorded for your coach!\n${link}`);
+  if($('cpLink'))$('cpLink').onclick=async()=>{try{await navigator.clipboard.writeText(link);$('cpLink').textContent='✅ '+T('Link tersalin','Link copied')}catch(e){prompt(T('Salin link ini:','Copy this link:'),link)}};
+  if($('waLink'))$('waLink').onclick=()=>window.open('https://wa.me/?text='+encodeURIComponent(msg));
   })();
 }
 
 document.documentElement.lang=LANG;
-if(qs.get('pelatih'))bootStaff();else bootKid();
+if(qs.get('pelatih'))bootStaff();else if(LINK)bootLink();else bootKid();
