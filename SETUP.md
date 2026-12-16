@@ -138,10 +138,10 @@ Tanpa build step: Cloudflare Pages langsung menyajikan berkas apa adanya.
 | `js/app-profil-pelatih.js` | Profil & ulasan publik pelatih (`?profil_pelatih=`) |
 | `js/app-pelatih-publik.js` | Tampilan pelatih lama tanpa login (`?pelatih=1`) |
 | `js/tanya.js` | Chatbot Tanya Dojang |
-| `js/index-*.js` | Skrip kecil halaman utama (arahkan ke beranda, splash, muat bagian aplikasi, service worker, banner pasang aplikasi) |
+| `js/index-*.js` | Skrip kecil halaman utama (arahkan ke halaman depan, splash, muat bagian aplikasi, service worker, banner pasang aplikasi) |
 | `champion.html` + `js/champion-app.js` | Aplikasi Champion (terpisah) |
 | `jurus.html` + `js/jurus-app.js` | Tebak Jurus |
-| `beranda.html` + `js/beranda.js` | Halaman depan |
+| `home.html` + `en.html` + `js/home.js` + `css/home.css` | Halaman depan (Indonesia `/home`, Inggris `/en`) |
 
 `index.html` hanya memuat bagian yang dibutuhkan (mis. orang tua tidak mengunduh kode admin, dan admin baru mengunduh `app-video.js` saat membuka Analisa Video). Bagian yang jarang dipakai (`app-video.js`, `app-sa.js`, `excel.js`, `cetak.js`, `pdf.js`) dimuat lewat `loadPart()` di `app-admin.js`.
 
@@ -192,12 +192,14 @@ Video cara memakai fitur ada di folder `panduan/` (11 video, bahasa Indonesia) d
 | 08 | Perpanjang langganan |
 | 07 | Super Admin: klien & pembayaran |
 
-## 🏠 Halaman depan (`/beranda`)
+## 🏠 Halaman depan (`/home`, bahasa Inggris `/en`)
 Halaman pemasaran untuk calon klien: fitur, tangkapan layar, harga, keamanan, tanya jawab.
-- Pengunjung yang membuka `/` **untuk pertama kali** di perangkatnya (belum pernah masuk, bukan aplikasi terpasang) diarahkan ke `/beranda`. Admin, pelatih, dan orang tua yang memakai tautan biasa (`?portal=`, `?pelatih=1`, dst.) tidak terpengaruh. Tombol **Masuk** membuka `/?masuk=1`.
+- Pengunjung yang membuka `/` **untuk pertama kali** di perangkatnya (belum pernah masuk, bukan aplikasi terpasang) diarahkan ke `/home` (atau `/en` bila sebelumnya memilih bahasa Inggris). Admin, pelatih, dan orang tua yang memakai tautan biasa (`?portal=`, `?pelatih=1`, dst.) tidak terpengaruh. Tombol **Masuk** membuka `/?masuk=1`.
 - **Harga diambil langsung** dari Super Admin → 💰 Pembayaran (paket, harga, diskon durasi), jadi tidak perlu mengubah halaman bila harga berubah.
 - **Isi nomor WhatsApp** di Super Admin → 💰 Pembayaran supaya tombol "Daftar via WhatsApp" muncul. Tanpa nomor, tombol mengarah ke video panduan.
-- Gambar ada di `img/beranda/` (tangkapan layar aplikasi dengan data contoh). Ambil ulang bila tampilan berubah.
+- Tombol **ID / EN** di kanan atas berpindah bahasa; pilihannya juga dipakai aplikasi dan Tanya Dojang. Alamat lama `/beranda` dialihkan otomatis ke `/home` (berkas `_redirects`).
+- `en.html` adalah terjemahan `home.html`: bila mengubah satu, ubah juga yang lain. `tests/home.test.js` gagal bila kerangka, gambar, atau id keduanya berbeda.
+- Gambar ada di `img/home/` (tangkapan layar aplikasi dengan data contoh, tampilan bahasa Indonesia, dipakai kedua halaman). Ambil ulang bila tampilan berubah.
 
 ## 💬 Tanya Dojang (chatbot) — gratis
 Tombol bulat 💬 mengambang di pojok kanan bawah. **Bisa digeser** ke mana saja (menempel ke sisi kiri/kanan, posisinya diingat di HP itu) dan otomatis naik bila ada bar di bawahnya (menu bawah HP, bar Hadir di Absensi, tombol Panduan).

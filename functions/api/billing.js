@@ -76,7 +76,7 @@ export async function onRequestGet({ env, request }) {
 
   if (!(await hitLimit(env, request, "payget", 120, 10 * 60000))) return J({ error: "Terlalu banyak permintaan. Coba lagi sebentar." }, 429);
 
-  // Halaman depan (/beranda): daftar paket, diskon durasi, dan WA penjual. Tanpa data klub mana pun.
+  // Halaman depan (/home dan /en): daftar paket, diskon durasi, dan WA penjual. Tanpa data klub mana pun.
   if (u.searchParams.has("plans")) {
     const s = await loadSettings(env);
     return J({

@@ -263,7 +263,7 @@ const admNum = await page.evaluate(async () => {
   draw();
   return Object.fromEntries(S.map((s) => [s.id, [s.pct + "%", s.att + "%"]]));
 });
-for (const url of ["/?portal=dua", "/?portal=adik", "/?portal=baru", "/?portal=cuti", "/?portal=kel", "/?portal=nol", "/?portal=tanpa", "/champion?id=dua", "/jurus?coba=1", "/beranda", "/?club=garuda", "/?pelatih=1"]) {
+for (const url of ["/?portal=dua", "/?portal=adik", "/?portal=baru", "/?portal=cuti", "/?portal=kel", "/?portal=nol", "/?portal=tanpa", "/champion?id=dua", "/jurus?coba=1", "/home", "/en", "/?club=garuda", "/?pelatih=1"]) {
   where = "halaman " + url;
   const p = await ctx.newPage();
   watch(p);

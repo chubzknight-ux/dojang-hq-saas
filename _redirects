@@ -1,0 +1,3 @@
+# Halaman depan pindah dari /beranda ke /home (tautan lama tetap jalan)
+/beranda       /home  301
+/beranda.html  /home  301

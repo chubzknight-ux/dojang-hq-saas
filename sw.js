@@ -6,7 +6,7 @@
 //   (tanpa ?v=) supaya tetap jalan saat offline dan cache tidak menumpuk versi lama.
 // - Ikon & font: dari cache dulu (jarang berubah), diperbarui diam-diam di belakang.
 // - /api/ tidak pernah di-cache (data selalu langsung dari server).
-const CACHE = "dojang-v36";
+const CACHE = "dojang-v37";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/css/app.css", "/js/app-core.js", "/js/app-admin.js", "/js/tanya.js", "/js/index-boot.js", "/js/index-splash.js", "/js/index-part.js", "/js/index-end.js"];
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 
@@ -54,9 +54,10 @@ self.addEventListener("fetch", e => {
   if (u.origin === self.location.origin) {
     if (u.pathname.startsWith("/api/")) return;
     // Champion (PWA sendiri): salinan halamannya disimpan terpisah, tidak menimpa salinan index.html
-    // Halaman depan (/beranda) juga punya salinan sendiri, supaya tidak menimpa salinan aplikasi
-    if (u.pathname === "/beranda" || u.pathname === "/beranda.html") {
-      e.respondWith(pageFirst(req, "/beranda"));
+    // Halaman depan (/home, versi Inggris /en) juga punya salinan sendiri, supaya tidak menimpa salinan aplikasi
+    const front = { "/home": "/home", "/home.html": "/home", "/en": "/en", "/en.html": "/en" }[u.pathname];
+    if (front) {
+      e.respondWith(pageFirst(req, front));
       return;
     }
     if (u.pathname === "/champion" || u.pathname === "/champion.html") {
