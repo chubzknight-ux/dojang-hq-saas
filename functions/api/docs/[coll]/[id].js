@@ -96,7 +96,10 @@ async function saveClub(env, id, b, merge) {
   const cur = await clubRow(env, id);
   let doc;
   try { doc = await clubDoc(b, cur); } catch (e) { if (e instanceof PinError) return J({ error: e.message }, 400); throw e; }
-  if (merge) doc = { ...(cur || {}), ...doc };
+  if (merge) {
+    const { adminPin: _old, ...rest } = cur || {};   // PIN teks lama tidak ikut terbawa bila sudah ada PIN ter-hash
+    doc = { ...rest, ...doc };
+  }
   await env.DB.prepare("INSERT OR REPLACE INTO docs(coll, id, data) VALUES('clubs', ?, ?)").bind(id, JSON.stringify(doc)).run();
   return J({ ok: true });
 }

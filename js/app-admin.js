@@ -11,9 +11,6 @@ let __role = "",
   __club = null,
   __saClubs = [],
   __saCounts = {};
-let edClub = null,
-  pendingClubLogo = "",
-  cfDelClub = null;
 // chatbot Tanya Dojang (js/tanya.js): pakai login yang sedang aktif; di layar masuk hanya panduan cara pakai
 // scope: siapa & klub mana, supaya riwayat chat tidak terbawa saat ganti akun atau Super Admin pindah klub
 const __tokUser = (t) => {
@@ -567,7 +564,9 @@ const __live = new Set();
 // Tempel perubahan yang belum termuat dari server (sedang terkirim + antrian offline) ke data yang baru ditarik
 function __qOverlay(seq) {
   for (const e of __live) if (e.seq !== undefined && seq > e.seq) __live.delete(e);
+  const club = __qClub();
   for (const it of [...__live, ...__qMine()]) {
+    if ((it.club || "") !== club) continue; // Super Admin sudah pindah klub
     const arr = (__cache[it.coll] = Array.isArray(__cache[it.coll]) ? __cache[it.coll] : []);
     let d = arr.find((x) => x.id === it.id);
     if (!d) {
@@ -596,7 +595,7 @@ async function __qFlush(manual) {
       try {
         await __sendIds(it.coll, it.id, it.meta, it.diff);
         __qDrop(it.k, it.v);
-        __live.add({ coll: it.coll, id: it.id, meta: it.meta, diff: it.diff, seq: __pullSeq });
+        __live.add({ club: it.club, coll: it.coll, id: it.id, meta: it.meta, diff: it.diff, seq: __pullSeq });
         sent++;
       } catch (e) {
         if (e.net) {
@@ -625,7 +624,7 @@ async function __mergeIds(coll, id, meta, diff) {
     __qFlush();
     return "queued";
   } // jaga urutan perubahan
-  const live = { coll, id, meta, diff };
+  const live = { club: __qClub(), coll, id, meta, diff };
   __live.add(live);
   try {
     await __sendIds(coll, id, meta, diff);
@@ -818,8 +817,7 @@ const isKeluar = (d) => !!(d && d.keluar && d.keluar !== "false");
 const stuById = (id) => S.find((x) => x.id === id) || KS.find((x) => x.id === id);
 let UList = [],
   curUnit = localStorage.getItem("dojang_unit") || "all";
-let pendingLogoUri = "",
-  dataLogoPending = "",
+let dataLogoPending = "",
   anaState = { stu: "", mode: "poomsae", engine: "device", file: null, res: null, busy: false, msg: "", err: "" };
 const getUnits = () => {
   const m = new Map();
@@ -1020,61 +1018,6 @@ const getSiblings = (s, pool = S) => {
   if (fk.startsWith("id:")) return [];
   return pool.filter((x) => x.id !== s.id && !x.cuti && familyKey(x) === fk);
 };
-const b64ToUtf8 = (b64) =>
-  new TextDecoder().decode(Uint8Array.from(atob(String(b64 || "").replace(/\s+/g, "")), (c) => c.charCodeAt(0)));
-function parseUpdatePayload(raw, customTitle) {
-  let clean = String(raw || "").trim();
-  if (!clean) throw new Error(T("Kotak kode update masih kosong", "Update code box is empty"));
-  clean = clean
-    .replace(new RegExp("^" + BT3 + "[a-zA-Z0-9_-]*\\s*\\n?", "i"), "")
-    .replace(new RegExp("\\n?\\s*" + BT3 + "$"), "")
-    .trim();
-  const defTitle = (customTitle || "").trim() || "Update Dojang HQ (" + ymd() + " " + hm() + ")";
-  if (/^<!doctype\s+html/i.test(clean) || /^<html[\s>]/i.test(clean)) {
-    const mTitle = clean.match(/^<!--\s*title:\s*(.+?)\s*-->/i);
-    return {
-      modeLabel: T("HTML Langsung → index.html", "Direct HTML → index.html"),
-      title: (customTitle || "").trim() || (mTitle ? mTitle[1].trim() : defTitle),
-      files: [{ path: "index.html", content: clean }],
-    };
-  }
-  if (/^===FILE:\s*[^\n=]+===/m.test(clean)) {
-    const parts = clean.split(/^===FILE:\s*([^\n=]+)===\s*\n?/m);
-    const files = [];
-    for (let i = 1; i < parts.length; i += 2) {
-      const p = (parts[i] || "").trim();
-      const c = (parts[i + 1] || "").replace(/\n$/, "");
-      if (p) files.push({ path: p, content: c });
-    }
-    if (!files.length)
-      throw new Error(T("Tidak ada file valid di blok ===FILE:===", "No valid files found in ===FILE:=== block"));
-    return {
-      modeLabel: T("Paket Multi-File", "Multi-File Package") + " (" + files.length + " file)",
-      title: defTitle,
-      files,
-    };
-  }
-  const noTrail = clean.replace(/,\s*([}\]])/g, "$1");
-  const pkg = JSON.parse(noTrail);
-  if (!pkg || !Array.isArray(pkg.files) || !pkg.files.length)
-    throw new Error(T("JSON valid tapi daftar 'files' kosong", "Valid JSON but 'files' list is empty"));
-  const files = pkg.files.map((f) => {
-    if (!f || !f.path)
-      throw new Error(T("Setiap item di 'files' wajib punya 'path'", "Each item in 'files' must have 'path'"));
-    const content = f.content_b64 ? b64ToUtf8(f.content_b64) : String(f.content ?? "");
-    return { path: f.path, content };
-  });
-  const hasB64 = pkg.files.some((f) => !!f.content_b64);
-  return {
-    modeLabel:
-      (hasB64 ? T("JSON Anti-Error (Base64)", "Error-Proof JSON (Base64)") : T("JSON Standar", "Standard JSON")) +
-      " (" +
-      files.length +
-      " file)",
-    title: (customTitle || "").trim() || pkg.title || defTitle,
-    files,
-  };
-}
 const FT = [];
 let cur = "dash",
   selId = "",
@@ -1409,6 +1352,37 @@ function syncUnitSelect() {
       ? ""
       : `<option value="all" ${curUnit === "all" ? "selected" : ""}>🌐 ${T("Semua Dojang", "All Dojangs")} (${units.length})</option>`) +
     units.map((u) => `<option value="${esc(u)}" ${curUnit === u ? "selected" : ""}>🥋 ${esc(u)}</option>`).join("");
+}
+// Gambar ulang dari latar belakang (data baru tiba, gambar selesai dibaca, dll.): isian yang belum disimpan tetap ada.
+// Setelah tombol simpan / batal, pakai draw() biasa supaya formulir kembali kosong.
+function drawKeep() {
+  const el = (id) => document.getElementById(id),
+    at = cur,
+    fok = document.activeElement,
+    pos = fok && fok.id && fok.closest("#app") ? [fok.id, fok.selectionStart, fok.selectionEnd] : null,
+    beda = (x) =>
+      x.type === "checkbox" || x.type === "radio"
+        ? x.checked !== x.defaultChecked
+        : x.options
+          ? [...x.options].some((o) => o.selected !== o.defaultSelected)
+          : x.value !== x.defaultValue;
+  const isi = [...document.querySelectorAll("#app input[id],#app textarea[id],#app select[id]")]
+    .filter((x) => x.type !== "file" && beda(x))
+    .map((x) => [x.id, x.type, x.value, x.checked]);
+  draw();
+  if (cur !== at) return;
+  for (const [id, type, value, checked] of isi) {
+    const x = el(id);
+    if (!x || x.type !== type) continue;
+    if (type === "checkbox" || type === "radio") x.checked = checked;
+    else if (!x.options || [...x.options].some((o) => o.value === value)) x.value = value;
+  }
+  // kursor kembali ke kolom yang sedang diketik (papan ketik HP tidak tertutup)
+  const f = pos && el(pos[0]);
+  if (f && f !== document.activeElement) {
+    f.focus({ preventScroll: true });
+    if (pos[1] != null) f.setSelectionRange(pos[1], pos[2]);
+  }
 }
 function draw() {
   if (__role === "superadmin" && !__club) {
@@ -4644,79 +4618,6 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const a = b.dataset.a,
     id = b.dataset.id;
-  if (a === "newClub") {
-    edClub = { isEdit: false };
-    pendingClubLogo = "";
-    cfDelClub = null;
-    return draw();
-  }
-  if (a === "editClub") {
-    const found = __saClubs.find((c) => c.id === id);
-    if (found) {
-      edClub = { ...found, isEdit: true };
-      pendingClubLogo = found.logo || "";
-    }
-    return draw();
-  }
-  if (a === "cancelClub") {
-    edClub = null;
-    pendingClubLogo = "";
-    return draw();
-  }
-  if (a === "clearClubLogo") {
-    pendingClubLogo = "";
-    if (edClub) edClub.logo = "";
-    return draw();
-  }
-  if (a === "saveClub") {
-    const nm = (document.getElementById("sc_name")?.value || "").trim();
-    const rawId = (document.getElementById("sc_id")?.value || "").trim() || slug(nm);
-    const cid = slug(rawId);
-    const uName = (document.getElementById("sc_user")?.value || "").trim().toLowerCase() || cid;
-    const uPin = (document.getElementById("sc_pin")?.value || "").trim();
-    if (!nm || !cid || (!uPin && !(edClub && edClub.isEdit)))
-      return toast(T("Nama dojang, Slug ID, dan PIN wajib diisi", "Dojang name, Slug ID, and PIN are required"));
-    if (uPin && uPin.length < 6) return toast(T("PIN admin minimal 6 karakter (disarankan 8+, campuran huruf dan angka)", "Admin PIN must be at least 6 characters (8+ with letters and numbers recommended)"));
-    const payload = {
-      name: nm,
-      adminUser: uName,
-      ...(uPin ? { adminPin: uPin } : {}),
-      headCoach: (document.getElementById("sc_hc")?.value || "").trim() || "Kepala Pelatih",
-      ownerWa: (document.getElementById("sc_wa")?.value || "").trim(),
-      plan: document.getElementById("sc_plan")?.value || "Basic",
-      expiresAt: (document.getElementById("sc_exp")?.value || "").trim(),
-      status: document.getElementById("sc_status")?.value || "active",
-      logo: pendingClubLogo || (edClub && edClub.logo) || "",
-      updatedAt: new Date().toISOString(),
-    };
-    await db.collection("clubs").doc(cid).set(payload);
-    edClub = null;
-    pendingClubLogo = "";
-    toast(T("✓ Dojang klien tersimpan!", "✓ Client dojang saved!"));
-    return;
-  }
-  if (a === "extendClub") {
-    const found = __saClubs.find((c) => c.id === id);
-    if (!found) return;
-    const days = +b.dataset.days || 30;
-    const base = found.expiresAt && found.expiresAt > ymd() ? found.expiresAt : ymd();
-    await db
-      .collection("clubs")
-      .doc(id)
-      .patch({ expiresAt: addDays(base, days), status: "active" });
-    toast(T("✓ Masa aktif diperpanjang +", "✓ Extended +") + days + T(" hari", " days"));
-    return;
-  }
-  if (a === "delClub") {
-    if (cfDelClub !== id) {
-      cfDelClub = id;
-      return draw();
-    }
-    await db.collection("clubs").doc(id).delete();
-    cfDelClub = null;
-    toast(T("Dojang klien dihapus", "Client dojang deleted"));
-    return;
-  }
   if (a === "enterClub") {
     __targetClub = id;
     localStorage.setItem("dojang_target_club", id);
@@ -4729,58 +4630,6 @@ document.addEventListener("click", async (e) => {
     localStorage.removeItem("dojang_target_club");
     cur = "sa";
     await __pullQ();
-    return;
-  }
-
-  if (a === "ghRun") {
-    if (__role !== "superadmin" || __club) return;
-    const tok = document.getElementById("ghTok").value.trim();
-    const raw = document.getElementById("ghPkg").value.trim();
-    const title = (document.getElementById("ghTitle")?.value || "").trim() || "Update Dojang HQ SaaS (" + ymd() + ")";
-    const resBox = document.getElementById("ghRes");
-    if (!tok || !raw)
-      return toast(T("Isi Token GitHub & kode HTML update dulu", "Enter GitHub Token & update HTML code first"));
-    localStorage.removeItem("dojang_gh_tok");
-    const clean = raw
-      .replace(new RegExp("^" + BT3 + "[a-zA-Z0-9_-]*\\s*\\n?", "i"), "")
-      .replace(new RegExp("\\n?\\s*" + BT3 + "$"), "")
-      .trim();
-    // cegah salinan lama menimpa versi yang sedang jalan
-    const vNew = +((clean.match(/id="appVer"[^>]*>v(\d+)</) || [])[1] || 0),
-      vCur = +((document.getElementById("appVer")?.textContent || "").replace(/\D/g, "") || 0);
-    if (
-      vCur &&
-      vNew < vCur &&
-      !confirm(
-        T(
-          "Kode yang ditempel " +
-            (vNew ? "versi v" + vNew : "tidak punya nomor versi") +
-            ", lebih lama dari versi yang sedang jalan (v" +
-            vCur +
-            "). Perubahan terbaru bisa hilang. Tetap kirim sebagai PR?",
-          "The pasted code is " +
-            (vNew ? "version v" + vNew : "unversioned") +
-            ", older than the running version (v" +
-            vCur +
-            "). Recent changes may be lost. Send as a PR anyway?",
-        ),
-      )
-    )
-      return;
-    resBox.innerHTML = `<span class="pill">${T("Membuat Pull Request di GitHub...", "Creating a Pull Request on GitHub...")}</span>`;
-    try {
-      const r = await fetch("/api/deploy", {
-        method: "POST",
-        headers: __hdr({ "content-type": "application/json" }),
-        body: JSON.stringify({ token: tok, mode: "pr", title, files: [{ path: "index.html", content: clean }] }),
-      });
-      const d = await r.json();
-      if (!r.ok) throw new Error(d.error || "Failed");
-      resBox.innerHTML = `<div class="note">✓ ${T("Pull Request dibuat. Periksa perubahannya di GitHub, lalu merge supaya semua klien mendapat update.", "Pull Request created. Review it on GitHub, then merge so all clients get the update.")}${d.prUrl ? ` <a href="${esc(d.prUrl)}" target="_blank" rel="noopener">${T("Buka PR", "Open PR")} ↗</a>` : ""}</div>`;
-      toast(T("✓ Pull Request dibuat", "✓ Pull Request created"));
-    } catch (err) {
-      resBox.innerHTML = `<span class="pill warn">Error: ${esc(err.message)}</span>`;
-    }
     return;
   }
 
@@ -5017,105 +4866,6 @@ document.addEventListener("click", async (e) => {
     }
     return;
   }
-  if (a == "anaClear") {
-    anaState.res = null;
-    anaState.err = "";
-    return draw();
-  }
-  if (a == "anaRun") {
-    const st = S.find((x) => x.id === anaState.stu);
-    if (!st) return toast(T("Pilih murid dulu", "Select a student first"));
-    if (!st.foto) return toast(T("Murid ini belum punya izin foto/video", "This student has no photo/video consent"));
-    if (!anaState.file) return toast(T("Pilih video dulu", "Choose a video first"));
-    if (anaState.busy) return;
-    await loadVideo(); // biasanya sudah termuat karena tombol ini ada di layar Analisa Video
-    anaState.busy = true;
-    anaState.res = null;
-    anaState.err = "";
-    anaState.msg = T("Mengambil gambar dari video...", "Extracting frames...");
-    draw();
-    try {
-      let d;
-      if (anaState.engine === "cloud") {
-        const frames = await anaFrames(anaState.file, anaState.mode === "kyorugi" ? 12 : 10);
-        anaState.msg = T("Menganalisa (±15–40 detik)...", "Analyzing (~15–40s)...");
-        draw();
-        const r = await fetch("/api/analyze", {
-          method: "POST",
-          headers: __hdr({ "content-type": "application/json" }),
-          body: JSON.stringify({
-            mode: anaState.mode,
-            lang,
-            student: { age: st.a || null, belt: st.b, gender: st.gender || "" },
-            frames,
-          }),
-        });
-        d = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
-      } else {
-        d = {
-          result: await poseAnalyze(anaState.file, anaState.mode, st, (m) => {
-            anaState.msg = m;
-            const bt = document.querySelector('[data-a="anaRun"]');
-            if (bt) bt.textContent = "⏳ " + m;
-          }),
-        };
-      }
-      const entry = {};
-      SK_EVAL_FIELDS.forEach((f) => {
-        const x = Number(d.result[f.key]);
-        if (x >= 1 && x <= 5) entry[f.key] = x;
-      });
-      if (!Object.keys(entry).length)
-        throw new Error(
-          T(
-            "Tidak ada aspek yang bisa dinilai dari video ini. Pastikan seluruh badan terlihat dan ada gerakan tendangan atau kuda-kuda.",
-            "No aspect could be scored from this video. Make sure the whole body is visible and kicks or stances are shown.",
-          ),
-        );
-      if (!db) throw new Error(T("Masukkan PIN terlebih dahulu", "Enter PIN first"));
-      const date = ymd(),
-        ex = findEvalDoc(date, AI_COACH),
-        docId = ex ? ex.id : date + "__" + slug(AI_COACH),
-        ev = { ...((ex && ex.ev) || {}) },
-        old = ev[st.id] || null,
-        m = {};
-      SK_EVAL_FIELDS.forEach((f) => {
-        const a0 = Number(old && old[f.key]),
-          b0 = entry[f.key],
-          hasA = Number.isFinite(a0) && a0 >= 1;
-        if (b0 && hasA) m[f.key] = Math.round((a0 + b0) / 2);
-        else if (b0) m[f.key] = b0;
-        else if (hasA) m[f.key] = a0;
-      });
-      const an =
-        anaState.engine === "cloud"
-          ? {
-              src: "cloud",
-              m: anaState.mode,
-              txt: String(d.result.catatan || "").slice(0, 300),
-              tips: (d.result.saran || []).slice(0, 3).map((x) => String(x).slice(0, 160)),
-            }
-          : Object.assign({ src: "device", m: anaState.mode }, d.result.data || {}, anaCtx(st, date, anaState.mode));
-      an.cnt = old && old.an && old.an.cnt ? old.an.cnt + 1 : old ? 2 : 1;
-      m.an = an;
-      m.n = "🎥 Analisa video";
-      ev[st.id] = m;
-      await db
-        .collection("evaluations")
-        .doc(docId)
-        .set({ date, coach: AI_COACH, updatedAt: ymd() + " " + hm(), ev });
-      anaState.saved = { sid: st.id, docId, date, prev: old, an };
-      anaRecentAdd(st.id);
-      anaState.res = d.result;
-    } catch (err) {
-      anaState.err = err.message || String(err);
-    }
-    anaState.busy = false;
-    anaState.msg = "";
-    draw();
-    return;
-  }
   if (!db) return toast(T("Masukkan PIN terlebih dahulu", "Enter PIN first"));
   const C = (n) => db.collection(n),
     v = (i) => (document.getElementById(i)?.value || "").trim();
@@ -5152,54 +4902,6 @@ document.addEventListener("click", async (e) => {
     } else if (a == "saveCoachEvalNow") {
       await saveCoachTeachingEval(false);
       return;
-    } else if (a == "anaSave") {
-      const st = S.find((x) => x.id === anaState.stu);
-      if (!st) return toast(T("Pilih murid dulu", "Select a student first"));
-      const byName = (v("ana_by") || coachName || HEAD()).trim(),
-        date = v("ana_date") || ad;
-      const sc = {};
-      SK_EVAL_FIELDS.forEach((f) => {
-        const x = v("ana_sc_" + f.key);
-        if (x) sc[f.key] = +x;
-      });
-      if (!Object.keys(sc).length) return toast(T("Isi minimal satu nilai", "Set at least one score"));
-      rememberCoach(byName);
-      const existing = findEvalDoc(date, byName),
-        docId = existing ? existing.id : date + "__" + slug(byName);
-      const ev = { ...((existing && existing.ev) || {}) },
-        prev = ev[st.id] || {};
-      const note = ("🎥 " + v("ana_note")).trim();
-      ev[st.id] = { ...prev, ...sc, n: (prev.n ? prev.n + " | " : "") + note };
-      await C("evaluations")
-        .doc(docId)
-        .set({ date, coach: byName, updatedAt: ymd() + " " + hm(), ev });
-      anaState.res = null;
-      anaState.file = null;
-      anaState.err = "";
-      toast(
-        T(
-          "✓ Tersimpan ke Penilaian & Grafik Keterampilan " + st._n,
-          "✓ Saved to Evaluations & Skill Chart of " + st._n,
-        ),
-      );
-    } else if (a == "anaUndo") {
-      const sv = anaState.saved;
-      if (sv) {
-        const ex = findEvalDoc(sv.date, AI_COACH),
-          ev2 = { ...((ex && ex.ev) || {}) },
-          id0 = ex ? ex.id : sv.docId;
-        if (sv.prev) ev2[sv.sid] = sv.prev;
-        else delete ev2[sv.sid];
-        if (Object.keys(ev2).length)
-          await C("evaluations")
-            .doc(id0)
-            .set({ date: sv.date, coach: AI_COACH, updatedAt: ymd() + " " + hm(), ev: ev2 });
-        else await C("evaluations").doc(id0).delete();
-      }
-      anaState.res = null;
-      anaState.saved = null;
-      anaState.file = null;
-      toast(T("Penilaian AI dibatalkan", "AI evaluation undone"));
     } else if (a == "saveLogo") {
       const u = dataLogoPending;
       if (!u) return toast(T("Pilih file logo dulu", "Choose a logo file first"));
@@ -5963,23 +5665,6 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("input", (e) => {
   const t = e.target;
-  if (t.id === "ghPkg") {
-    const hint = document.getElementById("ghFmt");
-    if (!hint) return;
-    const val = t.value.trim();
-    if (!val) {
-      hint.innerHTML = "";
-      return;
-    }
-    try {
-      const p = parseUpdatePayload(val, document.getElementById("ghTitle")?.value);
-      const kb = (p.files.reduce((s, f) => s + f.content.length, 0) / 1024).toFixed(1);
-      hint.innerHTML = `<span class="pill ok">✓ ${esc(p.modeLabel)} · ${kb} KB</span>`;
-    } catch (err) {
-      hint.innerHTML = `<span class="pill warn">⚠️ ${esc(err.message)}</span>`;
-    }
-    return;
-  }
   if (t.id === "fSearchInp") {
     fSearch = t.value;
     applyAdminFilterDOM();
@@ -6009,10 +5694,6 @@ document.addEventListener("change", async (e) => {
     anaState.stu = t.value;
     anaState.res = null;
     anaState.err = "";
-    return;
-  }
-  if (t.id === "anaMode") {
-    anaState.mode = t.value;
     return;
   }
   if (t.id === "anaEngine") {
@@ -6048,37 +5729,10 @@ document.addEventListener("change", async (e) => {
         let _u = cv.toDataURL("image/webp", 0.88);
         if (_u.indexOf("data:image/webp") !== 0) _u = cv.toDataURL("image/png");
         dataLogoPending = _u;
-        draw();
+        drawKeep();
         toast(T("Pratinjau siap. Klik Simpan Logo.", "Preview ready. Click Save Logo."));
       };
       im.onerror = () => toast(T("Gambar tidak bisa dibaca", "Cannot read image"));
-      im.src = rd.result;
-    };
-    rd.readAsDataURL(f);
-    return;
-  }
-  if (t.id === "logoFileInp") {
-    const f = t.files && t.files[0];
-    if (!f) return;
-    const rd = new FileReader();
-    rd.onload = () => {
-      const im = new Image();
-      im.onload = () => {
-        const maxD = 480;
-        const scale = Math.min(1, maxD / Math.max(im.width, im.height));
-        const w = Math.max(1, Math.round(im.width * scale));
-        const h = Math.max(1, Math.round(im.height * scale));
-        const cv = document.createElement("canvas");
-        cv.width = w;
-        cv.height = h;
-        const ctx = cv.getContext("2d");
-        ctx.clearRect(0, 0, w, h);
-        ctx.drawImage(im, 0, 0, w, h);
-        pendingLogoUri = cv.toDataURL("image/png");
-        localStorage.setItem(LOGO_KEY(), pendingLogoUri);
-        draw();
-        toast(T("Logo asli siap dipasang! Klik tombol Pasang Logo.", "Original logo ready! Click Apply Logo button."));
-      };
       im.src = rd.result;
     };
     rd.readAsDataURL(f);
@@ -6273,11 +5927,8 @@ document.addEventListener("change", async (e) => {
           (cur === "ana" && (anaState.busy || anaState.res || window.__anaVid)) ||
           (cur === "upd" &&
             ((document.getElementById("ghPkg")?.value || "").trim() ||
-              (document.getElementById("ghRes")?.innerHTML || "").trim() ||
-              (document.getElementById("verList")?.innerHTML || "").trim() ||
-              (document.getElementById("verRes")?.innerHTML || "").trim() ||
-              pendingLogoUri));
-        if (!ghBusy && !document.activeElement?.closest?.("#app input,#app textarea,#app select")) draw();
+              (document.getElementById("ghRes")?.innerHTML || "").trim()));
+        if (!ghBusy && !document.activeElement?.closest?.("#app input,#app textarea,#app select")) drawKeep();
       });
     };
     const sub = (n, f) =>
@@ -6461,8 +6112,8 @@ function loadPart(src) {
       document.head.appendChild(s);
     }));
 }
-const loadVideo = () => loadPart("/js/app-video.js?v=c4f23ec7");
-const loadSa = () => loadPart("/js/app-sa.js?v=984fefaa");
+const loadVideo = () => loadPart("/js/app-video.js?v=372f271e");
+const loadSa = () => loadPart("/js/app-sa.js?v=5ed6f6c8");
 const partErr = {};
 // Tampilan sementara sampai bagian aplikasi selesai dimuat; bagian itu lalu mengganti V[view] dengan aslinya.
 const partStub = (view, load, name) => () => {
@@ -6556,33 +6207,6 @@ document.addEventListener("click", async (e) => {
     toast(T("Gagal membuat cadangan", "Failed to create backup"));
   }
 });
-document.addEventListener(
-  "change",
-  (e) => {
-    const t = e.target;
-    if (t.id === "scLogoInp") {
-      const f = t.files && t.files[0];
-      if (!f) return;
-      const rd = new FileReader();
-      rd.onload = () => {
-        const im = new Image();
-        im.onload = () => {
-          const scale = Math.min(1, 240 / Math.max(im.width, im.height));
-          const cv = document.createElement("canvas");
-          cv.width = Math.max(1, Math.round(im.width * scale));
-          cv.height = Math.max(1, Math.round(im.height * scale));
-          cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
-          pendingClubLogo = cv.toDataURL("image/png");
-          draw();
-        };
-        im.src = rd.result;
-      };
-      rd.readAsDataURL(f);
-      return;
-    }
-  },
-  true,
-);
 document.addEventListener("change", async (e) => {
   const r = e.target.closest && e.target.closest("[data-iurrule]");
   if (!r || !db || ROLE !== "owner") return;
@@ -6600,10 +6224,10 @@ document.addEventListener("change", async (e) => {
   const f = e.target.files[0];
   if (!f) return;
   if (!db) return toast(T("Belum terhubung", "Not connected"));
+  let n = 0,
+    dt = null;
   try {
-    const j = JSON.parse(await f.text());
-    const dt = j.data || {};
-    let n = 0;
+    dt = JSON.parse(await f.text()).data || {};
     for (const c of DCOL) {
       for (const r of dt[c] || []) {
         const { id, ...rest } = r;
@@ -6614,7 +6238,11 @@ document.addEventListener("change", async (e) => {
     toast(T("Impor selesai: ", "Import complete: ") + n + T(" data", " records"));
     draw();
   } catch (x) {
-    toast(T("File tidak valid", "Invalid file"));
+    toast(
+      dt
+        ? T("Impor berhenti setelah ", "Import stopped after ") + n + T(" data: ", " records: ") + (x.message || x) + T(". Pilih file yang sama untuk mengulang.", ". Choose the same file to retry.")
+        : T("File tidak valid", "Invalid file"),
+    );
   }
   e.target.value = "";
 });
