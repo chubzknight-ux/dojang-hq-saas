@@ -1,2 +1,2 @@
 // Muat bagian aplikasi sesuai window.__APP_PART (diisi app-core.js). Angka ?v= diisi otomatis oleh tools/versi.mjs.
-(function(){var P={admin:"/js/app-admin.js?v=b32215fe",portal:"/js/app-portal.js?v=9839a193","profil-pelatih":"/js/app-profil-pelatih.js?v=0ae748c4","pelatih-publik":"/js/app-pelatih-publik.js?v=c483687f"},s=P[window.__APP_PART];if(s)document.write('<script src="'+s+'"><\/script>')})();
+(function(){var P={admin:"/js/app-admin.js?v=b978a46b",portal:"/js/app-portal.js?v=abafe066","profil-pelatih":"/js/app-profil-pelatih.js?v=0ae748c4","pelatih-publik":"/js/app-pelatih-publik.js?v=c483687f"},s=P[window.__APP_PART];if(s)document.write('<script src="'+s+'"><\/script>')})();

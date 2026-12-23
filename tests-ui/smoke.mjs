@@ -187,6 +187,37 @@ where = "absensi 2 unit";
   r.forEach((x) => bad(where, x));
 }
 
+// ---- centang absensi beruntun saat sinyal lambat: centang tidak boleh melompat balik, dan data cukup ditarik sekali ----
+where = "absensi centang cepat (sinyal lambat)";
+{
+  let pulls = 0;
+  const slow = async (r) => { pulls++; const res = await r.fetch(); await new Promise((x) => setTimeout(x, 900)); await r.fulfill({ response: res }); };
+  const ids = await page.evaluate(async () => {
+    const ids = ["q1", "q2", "q3", "q4", "q5", "q6"];
+    for (const id of ids) await db.collection("students").doc(id).set({ n: "Cepat " + id, unit: "Utama", bi: 0, v: 2, daftar: "2025-12-01" });
+    curUnit = "Utama"; cur = "abs"; absTab = "hari"; ad = "2026-01-07"; draw();
+    window.__lompat = new Set(); window.__nyala = new Set();
+    window.__pantau = setInterval(() => document.querySelectorAll("[data-ab]").forEach((i) => {
+      if (i.checked) window.__nyala.add(i.dataset.ab); else if (window.__nyala.has(i.dataset.ab)) window.__lompat.add(i.dataset.ab);
+    }), 20);
+    return ids;
+  });
+  await page.route("**/api/all", slow);
+  for (const id of ids) { await page.click(`[data-ab="${id}"]`); await page.waitForTimeout(300); }
+  await page.waitForTimeout(3500);
+  await page.unroute("**/api/all", slow);
+  const r = await page.evaluate(async (ids) => {
+    clearInterval(window.__pantau);
+    const out = { lompat: [...window.__lompat], salah: ids.filter((id) => !(A.find((x) => x.id === "2026-01-07") || { ids: {} }).ids[id]) };
+    for (const id of ids) await db.collection("students").doc(id).delete();
+    await db.collection("attendance").doc("2026-01-07").delete();
+    return out;
+  }, ids);
+  if (r.lompat.length) bad(where, "centang sempat mati lagi: " + r.lompat.join(", "));
+  if (r.salah.length) bad(where, "centang tidak tersimpan: " + r.salah.join(", "));
+  if (pulls > 2) bad(where, `${ids.length} centang memicu ${pulls} unduhan data penuh`);
+}
+
 // ---- cetak laporan murid per unit: pratinjau = PDF, jumlah halaman benar, tanpa iuran, layar kembali seperti semula ----
 where = "cetak laporan";
 await page.evaluate(() => { curUnit = "all"; cur = "lap"; selId = "adik"; draw(); window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });

@@ -91,8 +91,10 @@ export async function onRequestGet({ env, request }) {
     if (!/^INV-[a-z0-9_-]+-[a-z0-9]+$/i.test(invId)) return J({ error: "Tagihan tidak ditemukan." }, 404);
     const inv = await loadInvoice(env, invId);
     if (!inv) return J({ error: "Tagihan tidak ditemukan." }, 404);
-    const club = await loadClubRow(env, inv.clubId);
-    return J({ invoice: publicInvoice(inv), club: club ? clubView(club) : null });
+    // Tagihan bisa dibuat siapa saja yang tahu kode klub, jadi di sini tidak ada detail klub. Hanya masa aktif baru
+    // setelah tagihan ini lunas (hasil pembayaran itu sendiri, untuk layar "Pembayaran diterima").
+    const club = inv.status === "paid" ? await loadClubRow(env, inv.clubId) : null;
+    return J({ invoice: publicInvoice(inv), club: club ? { expiresAt: club.expiresAt || "" } : null });
   }
 
   const clubId = cleanSlug(u.searchParams.get("club") || "");

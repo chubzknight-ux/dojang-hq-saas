@@ -888,7 +888,10 @@ function flushQueue(){
         if(res.status>=500||res.status===429||res.status===401)throw 0;}
       catch(e){rest.push(it);}
     }
-    store.set('ch_queue',rest);return rest.length===0;
+    // hasil yang masuk antrean selama pengiriman ini (sinyal lambat) jangan ikut tertimpa
+    const had=new Set(q.map(it=>it.rec&&it.rec.uid));
+    store.set('ch_queue',[...rest,...store.get('ch_queue',[]).filter(it=>!had.has(it.rec&&it.rec.uid))].slice(-25));
+    return rest.length===0;
   })().finally(()=>{flushing=null});
   return flushing;
 }

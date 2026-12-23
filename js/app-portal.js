@@ -303,7 +303,6 @@ document.addEventListener("click", async (e) => {
     const pName = (document.getElementById("pe_parent")?.value || "").trim() || T("Orang Tua Murid", "Student Parent");
     const sName = (document.getElementById("pe_student")?.value || "").trim();
     const comment = (document.getElementById("pe_comment")?.value || "").trim();
-    const docId = "";
     const payload = {
       type: "coach_eval",
       coach: "",
@@ -324,7 +323,7 @@ document.addEventListener("click", async (e) => {
       });
       const rd = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(rd.error || res.status);
-      const rid = rd.id || docId;
+      const rid = rd.id || "";
       if (pubCoachBundle && Array.isArray(pubCoachBundle.evaluations)) {
         const idx = pubCoachBundle.evaluations.findIndex((x) => x._rid === rid);
         if (idx >= 0) pubCoachBundle.evaluations[idx] = { _rid: rid, ...payload };
@@ -393,46 +392,7 @@ async function loadParentPortal(isInitial) {
     .catch(() => null);
   if (pRes && pRes.club) setClubCtx(pRes.club);
   else if (cBundle && cBundle.club) setClubCtx(cBundle.club);
-  if (cBundle) {
-    pubCoachBundle = cBundle;
-  }
-  if (cBundle && Array.isArray(cBundle.students)) {
-    const targetLow = portalId.toLowerCase();
-    const targetSlug = slug(portalId);
-    const matched =
-      cBundle.students.find((s) => String(s.id || "") === portalId) ||
-      cBundle.students.find((s) => String(s.id || "").toLowerCase() === targetLow) ||
-      cBundle.students.find((s) => slug(s.n || "") === targetSlug);
-    if (matched) {
-      if ((!pRes || !Array.isArray(pRes.payments) || !pRes.payments.length) && matched.id && matched.id !== portalId) {
-        try {
-          const r2 = await fetch("/api/portal?id=" + encodeURIComponent(matched.id), { cache: "no-store" });
-          if (r2.ok) pRes = await r2.json();
-        } catch (e) {}
-      }
-      if (pRes && pRes.student && !pRes.student.id) pRes.student.id = matched.id;
-      if (!pRes) {
-        const sid = matched.id;
-        const mappedEvs = (cBundle.evaluations || [])
-          .filter((x) => !isParentCoachEvalDoc(x) && x.ev && x.ev[sid])
-          .map((x) => ({
-            id: x.id,
-            date: x.date || String(x.id || "").slice(0, 10),
-            coach: x.coach || "",
-            ...x.ev[sid],
-          }));
-        pRes = {
-          id: sid,
-          student: matched,
-          attendance: [],
-          evaluations: mappedEvs,
-          payments: Array.isArray(cBundle.payments) ? cBundle.payments : [],
-          classes: cBundle.classes || [],
-          siblings: [],
-        };
-      }
-    }
-  }
+  if (cBundle) pubCoachBundle = cBundle;   // profil & ulasan pelatih (tanpa data murid: server tidak mengirimnya ke orang tua)
   if (pRes && pRes.student && !pRes.student.id) pRes.student.id = pRes.id || portalId;
   if (!pRes) {
     if (isInitial) {

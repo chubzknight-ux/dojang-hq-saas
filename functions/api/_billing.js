@@ -100,6 +100,14 @@ export async function markPaid(env, invId, via, extra) {
   ).bind(JSON.stringify(rest), invId).run();
   const changed = r && r.meta ? r.meta.changes : 1;
   if (!changed) return { already: true, invoice: await loadInvoice(env, invId) };
+  // Masa aktif gagal diperpanjang: kembalikan status tagihan, supaya konfirmasi ulang benar-benar memperpanjang
+  // (bila tetap "paid", konfirmasi berikutnya hanya menjawab "sudah lunas" dan klub tidak pernah diperpanjang).
+  const fail = async error => {
+    const { id: _i, ...before } = inv;
+    await env.DB.prepare("UPDATE docs SET data=? WHERE coll='invoices' AND id=? AND json_extract(data,'$.paidAt')=?")
+      .bind(JSON.stringify(before), invId, paid.paidAt).run();
+    return { error, invoice: inv };
+  };
   // Perpanjang masa aktif klub. Hanya kolom masa aktif, paket, dan status yang diubah (json_set), dengan syarat masa aktif
   // belum diubah orang lain sejak dibaca: dua tagihan yang dikonfirmasi bersamaan sama-sama memperpanjang, dan suntingan
   // Super Admin lain di data klub (nama, logo, PIN) tidak tertimpa.
@@ -107,7 +115,7 @@ export async function markPaid(env, invId, via, extra) {
   // memberi tahu layar Super Admin supaya mengaktifkannya sendiri bila memang perlu.
   for (let i = 0; i < 5; i++) {
     const club = await loadClubRow(env, inv.clubId);
-    if (!club) return { error: "Klub tidak ditemukan.", invoice: paid };
+    if (!club) return fail("Klub tidak ditemukan.");
     const today = wibToday(), was = club.expiresAt == null ? null : String(club.expiresAt);
     const base = was && was > today ? was : today;
     const expiresAt = addMonths(base, inv.months);
@@ -118,7 +126,7 @@ export async function markPaid(env, invId, via, extra) {
     ).bind(expiresAt, inv.planName || inv.plan || club.plan || "", suspended ? "suspended" : "active", club.id, was).run();
     if (!r2 || !r2.meta || r2.meta.changes) return { ok: true, invoice: paid, expiresAt, ...(suspended ? { suspended: true } : {}) };
   }
-  return { error: "Data klub sedang diubah. Coba konfirmasi lagi.", invoice: paid };
+  return fail("Data klub sedang diubah. Coba konfirmasi lagi.");
 }
 
 // Ubah beberapa kolom tagihan tanpa menulis ulang seluruhnya, hanya bila statusnya masih salah satu dari "from".

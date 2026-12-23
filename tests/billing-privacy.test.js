@@ -54,3 +54,34 @@ test("klub kedaluwarsa: PIN benar → payToken hanya untuk halaman bayar", opt, 
   assert.equal((await w.call("GET", "/api/all", { headers: P })).status, 402);
   assert.equal((await w.call("PUT", "/api/docs/students/x1", { headers: P, body: { n: "X" } })).status, 402);
 });
+
+test("status tagihan tanpa login: tanpa detail klub; setelah lunas hanya masa aktif baru", opt, async () => {
+  const w = await world();
+  w.put("billing_settings", "main", { bank: { bank: "BCA", number: "123", holder: "X" } });
+  const c = await w.call("POST", "/api/billing", { body: { action: "create", club: "macan", plan: "pro", months: 1 } });
+  const id = c.body.invoice.id;
+  const r = await w.call("GET", "/api/billing?invoice=" + id);
+  assert.equal(r.body.invoice.status, "pending");
+  assert.equal(r.body.club, null);   // dulu: masa aktif, status, dan pelatih utama klub terbaca siapa saja yang tahu kode klub
+  const S = await w.login("superadmin", "super-test-2026-abc");
+  assert.equal((await w.call("POST", "/api/billing", { headers: S, body: { action: "confirm", invoice: id } })).status, 200);
+  const p = await w.call("GET", "/api/billing?invoice=" + id);
+  assert.equal(p.body.invoice.status, "paid");
+  assert.deepEqual(p.body.club, { expiresAt: "2099-02-01" });
+});
+
+test("konfirmasi gagal memperpanjang (klub hilang): tagihan tidak terkunci lunas, konfirmasi ulang tetap jalan", opt, async () => {
+  const w = await world();
+  w.put("invoices", "INV-macan-x1", { clubId: "macan", status: "pending", plan: "pro", months: 1, amount: 129000, method: "manual", createdAt: 1 });
+  const club = w.dbRow("clubs", "macan");
+  w.sq.prepare("DELETE FROM docs WHERE coll='clubs' AND id='macan'").run();
+  const S = await w.login("superadmin", "super-test-2026-abc");
+  const r = await w.call("POST", "/api/billing", { headers: S, body: { action: "confirm", invoice: "INV-macan-x1" } });
+  assert.equal(r.status, 500);
+  assert.equal(w.dbRow("invoices", "INV-macan-x1").status, "pending");
+  w.put("clubs", "macan", club);
+  const r2 = await w.call("POST", "/api/billing", { headers: S, body: { action: "confirm", invoice: "INV-macan-x1" } });
+  assert.equal(r2.body.already, false);
+  assert.equal(r2.body.expiresAt, "2099-02-01");
+  assert.equal(w.dbRow("clubs", "macan").expiresAt, "2099-02-01");
+});
