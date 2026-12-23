@@ -2,8 +2,10 @@
 // - Halaman (index.html): ambil dari jaringan dulu; bila sinyal lambat (>3,5 dtk) atau offline, pakai salinan tersimpan.
 //   Semua tautan (?portal=..., ?pelatih=1, dst.) memakai SATU salinan index.html, jadi cache tidak membengkak.
 // - Champion (/champion) dan Tebak Jurus (/jurus) punya salinan sendiri.
-// - Kode aplikasi (/js/, /css/): ambil dari jaringan dulu (selalu versi terbaru), salinan disimpan per nama file
-//   (tanpa ?v=) supaya tetap jalan saat offline dan cache tidak menumpuk versi lama.
+// - Kode aplikasi (/js/, /css/): rujukannya selalu ?v=<hash isi berkas>, jadi isi untuk satu ?v= tidak pernah berubah.
+//   Versi yang sama diambil langsung dari cache (cepat, tanpa jaringan); versi baru dari jaringan, lalu versi lama berkas itu
+//   dibuang. Offline: pakai versi berkas itu yang ada. (Dulu: jaringan dulu dengan batas 3,5 dtk, sehingga di sinyal lambat
+//   halaman baru bisa jalan dengan kode lama.)
 // - Ikon & font: dari cache dulu (jarang berubah), diperbarui diam-diam di belakang.
 // - /api/ tidak pernah di-cache (data selalu langsung dari server).
 const CACHE = "dojang-v37";
@@ -36,6 +38,21 @@ function pageFirst(req, key = "/") {
   return Promise.race([net.catch(() => null), timeout]).then(r =>
     r || caches.match(key).then(c => c || net)
   );
+}
+
+function asset(req) {
+  const u = new URL(req.url);
+  if (!u.searchParams.has("v")) return pageFirst(req, u.pathname);
+  return caches.match(req).then(hit => hit || fetch(req).then(r => {
+    if (r.ok) {
+      const cp = r.clone();
+      caches.open(CACHE).then(async c => {
+        for (const k of await c.keys(req, { ignoreSearch: true })) await c.delete(k);
+        await c.put(req, cp);
+      }).catch(() => {});
+    }
+    return r;
+  }, err => caches.match(req, { ignoreSearch: true }).then(c => c || Promise.reject(err))));
 }
 
 function cacheFirst(req) {
@@ -74,7 +91,7 @@ self.addEventListener("fetch", e => {
     }
     if (u.pathname === "/sw.js") return;
     if (u.pathname.startsWith("/js/") || u.pathname.startsWith("/css/")) {
-      e.respondWith(pageFirst(req, u.pathname));
+      e.respondWith(asset(req));
       return;
     }
     if (u.pathname.startsWith("/panduan/")) return;   // video panduan: biarkan browser memutar langsung (butuh Range)

@@ -242,7 +242,7 @@ document.addEventListener("click", async (e) => {
       toast(T("✓ Lunas. Aktif sampai ", "✓ Paid. Active until ") + (r.expiresAt || "") + billSuspNote(r));
       await billLoad();
       try {
-        await __pull();
+        await __pullQ();
       } catch (x) {}
       return;
     }
@@ -264,7 +264,7 @@ document.addEventListener("click", async (e) => {
       toast(T("✓ Tercatat. Aktif sampai ", "✓ Recorded. Active until ") + (r.expiresAt || "") + billSuspNote(r));
       await billLoad();
       try {
-        await __pull();
+        await __pullQ();
       } catch (x) {}
       return;
     }

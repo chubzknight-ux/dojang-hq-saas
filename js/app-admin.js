@@ -50,18 +50,12 @@ async function __adminLogin() {
     p = __pin;
   __pin = "";
   localStorage.removeItem("dojang_pin");
-  let r,
-    d = {};
-  try {
-    r = await fetch("/api/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ user: u, pin: p }),
-    });
-    d = await r.json().catch(() => ({}));
-  } catch (e) {
-    throw e;
-  }
+  const r = await fetch("/api/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ user: u, pin: p }),
+  });
+  const d = await r.json().catch(() => ({}));
   window.__payClub = d.payClub || "";
   // klub tidak aktif tapi PIN benar: token khusus halaman bayar (disimpan hanya selama tab ini terbuka)
   try { if (d.payToken) sessionStorage.setItem("dojang_paytok", d.payToken); else sessionStorage.removeItem("dojang_paytok"); } catch (e) {}
@@ -229,7 +223,9 @@ function __autoLock() {
   showPin(true);
   return true;
 }
+let __pullSeq = 0; // nomor urut tarikan data, dipakai __qOverlay untuk tahu kapan perubahan yang baru terkirim sudah ikut termuat
 async function __pull() {
+  const seq = ++__pullSeq;
   if (ROLE === "pelatih") {
     if (!__tok) {
       showPin(false);
@@ -319,7 +315,7 @@ async function __pull() {
     window.__navFor = _nk;
     buildNav();
   }
-  __qOverlay();
+  __qOverlay(seq);
   ST = T("Tersambung ke database ", "Connected to ") + CN();
   __subs.forEach((f) => f());
   if (__qMine().length) setTimeout(() => __qFlush(), 0);
@@ -343,31 +339,24 @@ function __pullQ() {
   })();
   return __pp;
 }
+// Tarik data sebentar setelah simpan. Centang beruntun (mis. absensi satu kelas) cukup memicu satu unduhan, bukan satu per centang.
+let __soonT = 0;
+const __pullSoon = () => {
+  clearTimeout(__soonT);
+  __soonT = setTimeout(() => __pullQ().catch(() => {}), 1500);
+};
 // q = mode senyap untuk simpan massal: tanpa toast batas paket dan tanpa tarik data tiap baris (ditarik sekali di akhir)
 async function __send(m, n, id, body, q) {
   if (ROLE !== "owner") {
-    const okw = m === "PUT" && ((n === "attendance" && PERM.absen) || (n === "evaluations" && PERM.nilai));
-    if (!okw) {
+    // akun pelatih hanya menyimpan lembar penilaian lewat jalur ini (centang absensi lewat __mergeIds)
+    if (!(m === "PUT" && n === "evaluations" && PERM.nilai)) {
       toast(T("Akun pelatih tidak punya izin untuk ini.", "This coach account has no permission for this."));
       throw new Error("readonly");
-    }
-    let payload = body,
-      patch = false;
-    if (n === "attendance") {
-      const old = ((__cache.attendance || []).find((x) => x.id === id) || {}).ids || {},
-        nw = (body && body.ids) || {},
-        diff = {};
-      new Set([...Object.keys(old), ...Object.keys(nw)]).forEach((k) => {
-        if (!!old[k] !== !!nw[k]) diff[k] = !!nw[k];
-      });
-      if (!Object.keys(diff).length) return;
-      payload = { ids: diff };
-      patch = true;
     }
     const rr = await fetch("/api/staff", {
       method: "POST",
       headers: { "content-type": "application/json", "X-Dojang-Token": __tok },
-      body: JSON.stringify({ action: "write", coll: n, id, data: payload, patch }),
+      body: JSON.stringify({ action: "write", coll: n, id, data: body }),
     });
     const dd = await rr.json().catch(() => ({}));
     if (rr.status === 401) {
@@ -572,8 +561,13 @@ async function __sendIds(coll, id, meta, diff) {
   }
   throw er;
 }
-function __qOverlay() {
-  for (const it of __qMine()) {
+// Perubahan yang sedang / baru saja terkirim. Tetap ditempel di data sampai tarikan yang DIMULAI setelah kirimannya selesai
+// tiba, supaya balasan tarikan yang lebih lama (dibuat server sebelum centang ini tersimpan) tidak membuat centang melompat balik.
+const __live = new Set();
+// Tempel perubahan yang belum termuat dari server (sedang terkirim + antrian offline) ke data yang baru ditarik
+function __qOverlay(seq) {
+  for (const e of __live) if (e.seq !== undefined && seq > e.seq) __live.delete(e);
+  for (const it of [...__live, ...__qMine()]) {
     const arr = (__cache[it.coll] = Array.isArray(__cache[it.coll]) ? __cache[it.coll] : []);
     let d = arr.find((x) => x.id === it.id);
     if (!d) {
@@ -581,6 +575,10 @@ function __qOverlay() {
       arr.push(d);
     }
     d.ids = { ...(d.ids || {}), ...it.diff };
+    if (it.meta && it.meta.amt) {
+      d.amt = { ...(d.amt || {}) };
+      for (const [k, v] of Object.entries(it.meta.amt)) if (v == null) delete d.amt[k]; else d.amt[k] = v;
+    }
   }
 }
 let __flushing = false;
@@ -598,6 +596,7 @@ async function __qFlush(manual) {
       try {
         await __sendIds(it.coll, it.id, it.meta, it.diff);
         __qDrop(it.k, it.v);
+        __live.add({ coll: it.coll, id: it.id, meta: it.meta, diff: it.diff, seq: __pullSeq });
         sent++;
       } catch (e) {
         if (e.net) {
@@ -616,9 +615,7 @@ async function __qFlush(manual) {
   else if (stop && manual) toast(T("Masih belum bisa terkirim: ", "Still cannot send: ") + stop.message);
   if (sent) {
     toast("✓ " + T("Perubahan yang tertunda sudah terkirim", "Pending changes have been sent"));
-    window.__etagA = "";
-    window.__etag = "";
-    __pull().catch(() => {});
+    __pullSoon();
   }
 }
 // dipakai layar Absensi & Iuran. Hasil: "ok" | "queued"; melempar error bila ditolak (centang harus dikembalikan)
@@ -628,15 +625,19 @@ async function __mergeIds(coll, id, meta, diff) {
     __qFlush();
     return "queued";
   } // jaga urutan perubahan
+  const live = { coll, id, meta, diff };
+  __live.add(live);
   try {
     await __sendIds(coll, id, meta, diff);
   } catch (e) {
+    __live.delete(live);
     if (!e.net) throw e;
     __qAdd(coll, id, meta, diff);
     if (e.auth) showPin(true);
     return "queued";
   }
-  __pull().catch(() => {});
+  live.seq = __pullSeq; // dilepas setelah tarikan berikutnya (yang sudah memuat perubahan ini) tiba
+  __pullSoon();
   return "ok";
 }
 window.__mergeIds = __mergeIds;
@@ -717,7 +718,7 @@ document.getElementById("pinBtn").onclick = async () => {
       ROLE = "pelatih";
       window.__etag = "";
       document.getElementById("pinInp").value = "";
-      __pull().catch(netErr);
+      __pullQ().catch(netErr);
     } catch (e) {
       netErr();
     }
@@ -737,7 +738,7 @@ document.getElementById("pinBtn").onclick = async () => {
   localStorage.removeItem("dojang_token");
   localStorage.removeItem("dojang_target_club");
   __tok = "";
-  __pull().catch(netErr);
+  __pullQ().catch(netErr);
 };
 document.addEventListener("click", (e) => {
   if (e.target.closest("#regToggle")) {
@@ -766,7 +767,7 @@ document.getElementById("clubInp").onkeydown = (e) => {
 document.getElementById("pinInp").onkeydown = (e) => {
   if (e.key === "Enter") document.getElementById("pinBtn").click();
 };
-__pull().catch(() => {});
+__pullQ().catch(() => {});
 let __t1 = 0;
 setInterval(() => {
   if (document.hidden) return;
@@ -2350,7 +2351,10 @@ function findCoachEvalDoc(date, evaluator) {
   const eSlug = slug(evaluator);
   return CE.find((x) => (x.date || String(x.id || "").slice(0, 10)) === date && slug(x.evaluator || "") === eSlug);
 }
-async function saveCoachTeachingEval(silent) {
+// Simpanan penilaian dijalankan satu per satu: simpanan lama yang tiba belakangan di server tidak menimpa nilai yang lebih baru
+let evChain = Promise.resolve();
+const oneByOne = (fn) => (...a) => (evChain = evChain.then(() => fn(...a)).catch(() => {}));
+const saveCoachTeachingEval = oneByOne(async (silent) => {
   if (!db) return;
   const evalName = (coachEvalBy || HEAD()).trim() || HEAD();
   localStorage.setItem("dojang_coach_eval_by", evalName);
@@ -2411,7 +2415,8 @@ async function saveCoachTeachingEval(silent) {
     if (stEl3) stEl3.textContent = cevSaveStatus;
     if (!silent) toast(T("Gagal menyimpan penilaian pelatih", "Failed to save coach evaluation"));
   }
-}
+});
+
 function queueCoachTeachingAutoSave() {
   cevSaveStatus = T("Mengetik...", "Typing...");
   const stEl = document.getElementById("cevSt");
@@ -2431,7 +2436,7 @@ function findEvalDoc(date, coach) {
     return slug(x.coach || "") === cSlug;
   });
 }
-async function saveCurrentEval(silent) {
+const saveCurrentEval = oneByOne(async (silent) => {
   if (!db) return;
   const cName = (coachName || HEAD()).trim() || HEAD();
   rememberCoach(cName);
@@ -2466,7 +2471,8 @@ async function saveCurrentEval(silent) {
     if (stEl3) stEl3.textContent = evSaveStatus;
     if (!silent) toast(T("Gagal menyimpan", "Failed to save"));
   }
-}
+});
+
 function queueAutoSave() {
   evSaveStatus = T("Mengetik...", "Typing...");
   const stEl = document.getElementById("evSt");
@@ -4715,14 +4721,14 @@ document.addEventListener("click", async (e) => {
     __targetClub = id;
     localStorage.setItem("dojang_target_club", id);
     cur = "dash";
-    await __pull();
+    await __pullQ();
     return;
   }
   if (a === "backToSa") {
     __targetClub = "";
     localStorage.removeItem("dojang_target_club");
     cur = "sa";
-    await __pull();
+    await __pullQ();
     return;
   }
 
@@ -6207,9 +6213,11 @@ document.addEventListener("change", async (e) => {
   // nominal iuran per unit saat dicentang lunas (dibaca paidAmt): kenaikan tarif nanti tidak mengubah bulan ini
   const stSnapS = !att && now ? stuById(id) : null,
     stSnap = stSnapS ? paidSnap(stSnapS, key) : null;
-  if (r) r.ids = ids;
-  if (r && !att) r.amt = { ...(r.amt || {}), [id]: stSnap };
-  else colArr.push(att ? { id: key, date: key, ids } : { id: key, month: key, ids, amt: { [id]: stSnap } });
+  if (!r) colArr.push(att ? { id: key, date: key, ids } : { id: key, month: key, ids, amt: { [id]: stSnap } });
+  else {
+    r.ids = ids;
+    if (!att) r.amt = { ...(r.amt || {}), [id]: stSnap };
+  }
   draw();
   try {
     // hanya centang ini yang dikirim, jadi centang orang lain yang belum termuat di HP ini tidak tertimpa
@@ -6454,7 +6462,7 @@ function loadPart(src) {
     }));
 }
 const loadVideo = () => loadPart("/js/app-video.js?v=c4f23ec7");
-const loadSa = () => loadPart("/js/app-sa.js?v=4866cfc1");
+const loadSa = () => loadPart("/js/app-sa.js?v=984fefaa");
 const partErr = {};
 // Tampilan sementara sampai bagian aplikasi selesai dimuat; bagian itu lalu mengganti V[view] dengan aslinya.
 const partStub = (view, load, name) => () => {

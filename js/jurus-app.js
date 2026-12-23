@@ -237,14 +237,16 @@ function demo(){
   home();
 }
 async function flushPending(){
-  const left=[];
-  for(const p of pending()){
+  const snap=pending(),left=[];
+  for(const p of snap){
     // token lama bisa sudah kedaluwarsa: pakai token yang baru dipakai bila anaknya sama
     const tok=!!p.link===!!LINK&&KIDS.some(k=>String(k.id).toLowerCase()===String(p.rec.sid).toLowerCase())?TOKEN:p.tok;
     try{await api('',{method:'POST',headers:{'content-type':'application/json',...authH(tok,!!p.link)},body:JSON.stringify(p.rec)})}
     catch(e){if(!e.status||e.status>=500||e.status===429)left.push(p)}
   }
-  setPending(left);
+  // skor yang masuk antrean selama pengiriman ini (ronde baru saat sinyal lambat) jangan ikut tertimpa
+  const had=new Set(snap.map(p=>p.rec.uid));
+  setPending([...left,...pending().filter(p=>!had.has(p.rec.uid))]);
 }
 function setKid(k){KID=k;geup=k.geup;seen={};keep('jurus_last',String(k.id).toLowerCase())}
 

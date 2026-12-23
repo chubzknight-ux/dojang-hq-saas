@@ -112,13 +112,13 @@ Diskon durasi: 3 bulan 5%, 6 bulan 10%, 12 bulan 20% (Basic setahun ≈ Rp47 rib
 Batas dijalankan oleh server, bukan sekadar label: murid baru / unit baru ditolak bila paket penuh (pesan meminta upgrade), murid cuti tidak dihitung, data lama tidak pernah dihapus bila paket diturunkan, dan klub dengan nama paket yang tidak dikenal tidak diblokir. Upgrade dilakukan dengan membayar paket yang lebih tinggi (masa aktif disambung dari tanggal berakhir, tanpa pro-rata). Menu **💳 Langganan** menampilkan pemakaian (mis. 45/60 murid).
 
 ### Alur klien
-Klien membayar lewat satu halaman: `https://DOMAIN/?bayar=1&club=KODE` (tanpa login, jadi klub yang sudah kedaluwarsa tetap bisa bayar). Tautan juga ada di pesan **📲 Tagih WA**, di layar masuk saat langganan habis, dan di menu **💳 Langganan**. Masa aktif otomatis disambung dan klub yang ditangguhkan karena belum bayar otomatis aktif lagi.
+Klien membayar lewat satu halaman: `https://DOMAIN/?bayar=1&club=KODE` (tanpa login, jadi klub yang sudah kedaluwarsa tetap bisa bayar). Tautan juga ada di pesan **📲 Tagih WA**, di layar masuk saat langganan habis, dan di menu **💳 Langganan**. Setelah dikonfirmasi, masa aktif otomatis disambung dan klub yang kedaluwarsa langsung aktif lagi (klub yang **ditangguhkan** Super Admin tetap ditangguhkan sampai diaktifkan sendiri).
 
 ### Verifikasi manual (tanpa payment gateway)
 Payment gateway sengaja belum dipasang. Alurnya:
 1. **Atur sekali saja**: Super Admin → 💰 Pembayaran → cek paket & harga, isi rekening bank dan/atau unggah gambar QRIS, dan nomor WhatsApp penerima bukti. Klien belum bisa membayar sebelum rekening/QRIS diisi.
 2. **Klien**: pilih paket → durasi → *Buat tagihan transfer*. Klien mendapat nominal + 3 angka unik (mis. Rp 450.123) supaya mudah dicocokkan di mutasi rekening, lalu menekan **Saya sudah transfer** (atau mengirim bukti via WhatsApp).
-3. **Super Admin**: tagihan yang dikonfirmasi klien ditandai merah. Cocokkan dengan mutasi, lalu tekan **✅ Konfirmasi**. Masa aktif otomatis disambung dan klub yang ditangguhkan otomatis aktif lagi. **Tolak** membatalkan tagihan.
+3. **Super Admin**: tagihan yang dikonfirmasi klien ditandai merah. Cocokkan dengan mutasi, lalu tekan **✅ Konfirmasi**. Masa aktif otomatis disambung dan klub yang kedaluwarsa aktif lagi; klub yang ditangguhkan tetap ditangguhkan (layar memberi tahu supaya diaktifkan sendiri bila perlu). **Tolak** membatalkan tagihan.
 4. Pembayaran tunai dicatat lewat **Catat pembayaran di luar sistem**.
 
 Data: koleksi `invoices` (tagihan) dan `billing_settings` (pengaturan) tidak ikut sinkron data klub dan tidak bisa diubah lewat API umum. Konfirmasi dua kali tidak memperpanjang dua kali.
