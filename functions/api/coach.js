@@ -1,6 +1,6 @@
 import { J, cleanSlug, clubRows, putDoc, getDoc, ensureSchema, revTag, notModified, jsonTagged } from "./_auth.js";
 import { clip, hex, sha256, validId } from "./_util.js";
-import { userFromToken, ownerOf, cleanEvalDoc, unitScope, scopeOf, audit, loadClub, clubInfo, hitLimit, ageOf } from "./staff.js";
+import { userFromToken, ownerOf, cleanEvalDoc, saveEvalDoc, unitScope, scopeOf, audit, loadClub, clubInfo, hitLimit, ageOf } from "./staff.js";
 import { tokenData } from "./portal.js";
 
 const isCoachEval = (id, d) => (d && d.type === "coach_eval") || String(id).startsWith("coach_eval__");
@@ -148,10 +148,12 @@ export async function onRequestPost({ env, request }) {
       // penilaian murid: wajib login pelatih yang punya izin, hanya atas nama sendiri
       const user = await userFromToken(request, env);
       if (!user) return J({ error: "Silakan masuk dengan akun pelatih." }, 401);
-      const r = cleanEvalDoc(user, id, d, await scopeOf(env, user));
+      const scope = await scopeOf(env, user), r = cleanEvalDoc(user, id, d, scope);
       if (r.error) return J({ error: r.error }, r.status || 400);
-      clean = r.clean; clubId = user.clubId; who = user.name;
-      await audit(env, clubId, who, role, act, { id, n: Object.keys(clean.ev).length });
+      clubId = user.clubId; who = user.name;
+      await saveEvalDoc(env, clubId, id, r.clean, scope);
+      await audit(env, clubId, who, role, act, { id, n: Object.keys(r.clean.ev).length });
+      return J({ ok: true });
     }
     await putDoc(env, clubId, "evaluations", id, clean);
     return J({ ok: true });

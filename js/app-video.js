@@ -551,9 +551,10 @@ const tlFmt = (k, v) =>
       : (+v).toFixed(3).replace(/0$/, "");
 const tlDate = (t) => (t ? new Date(t + 7 * 3600e3).toISOString().slice(0, 16).replace("T", " ") : "–");
 async function tlLoad() {
+  const show = () => cur === "tlg" && draw(); // sudah pindah layar: jangan gambar ulang (isian di layar lain bisa hilang)
   tlSt.busy = true;
   tlSt.err = "";
-  draw();
+  show();
   try {
     const r = await fetch("/api/techlog", { headers: __hdr(), cache: "no-store" });
     const d = await r.json().catch(() => ({}));
@@ -563,7 +564,7 @@ async function tlLoad() {
     tlSt.err = e.message || String(e);
   }
   tlSt.busy = false;
-  draw();
+  show();
 }
 function tlSum(d) {
   const logs = (d && d.logs) || [],
@@ -978,82 +979,142 @@ function whoHtml() {
   if (!x || x.file !== anaState.file || !x.url) return "";
   return `<div class="sec"><h2>👤 ${T("Orang yang dianalisa", "Person analyzed")}</h2><img src="${x.url}" alt="" style="max-width:100%;max-height:340px;border-radius:10px;display:block"><p class="mu" style="font-size:13px;margin:8px 0 0">${T("Kotak hijau = orang yang dibaca AI.", "Green box = the person the AI read.")} ${ROLE === "owner" ? T("Kalau salah orang (ada lebih dari satu di video), pilih “Banyak orang” supaya bisa memilih sendiri.", "If it is the wrong person (more than one in the video), choose “Several people” to pick yourself.") : T("Kalau salah orang, rekam ulang dengan satu orang di layar.", "If it is the wrong person, record again with only one person in view.")}</p></div>`;
 }
-async function poseAnalyze(file, mode, st, progress) {
-  progress(T("Memuat model deteksi gerakan (sekali saja)...", "Loading motion model (one time)..."));
-  let lm = await loadPose(progress);
-  try {
-    await lm.setOptions({ numPoses: 1 });
-  } catch (e) {}
+const anaVideoReady = (v, ms) =>
+  new Promise((res, rej) => {
+    if (v.readyState >= 1) return res();
+    const t = setTimeout(
+      () =>
+        rej(
+          new Error(
+            T(
+              "Video tidak bisa dibuka (terlalu lama). Coba video lain, sebaiknya MP4 (H.264).",
+              "Could not open the video (timed out). Try another video, preferably MP4 (H.264).",
+            ),
+          ),
+        ),
+      ms || 20000,
+    );
+    v.onloadedmetadata = () => {
+      clearTimeout(t);
+      res();
+    };
+    v.onerror = () => {
+      clearTimeout(t);
+      rej(new Error(T("Video tidak bisa dibaca (coba format MP4)", "Cannot read the video (try MP4)")));
+    };
+  });
+// Buka video untuk dibaca per frame (dipakai semua jenis analisa). grab(t) = pindah ke detik t lalu gambar framenya ke cv.
+// Pemanggil wajib memanggil close().
+async function anaOpen(file, minDur = 2) {
   const url = URL.createObjectURL(file),
-    v = document.createElement("video");
+    v = document.createElement("video"),
+    close = () => URL.revokeObjectURL(url);
   v.muted = true;
   v.playsInline = true;
   v.preload = "auto";
   v.src = url;
   try {
-    await new Promise((res, rej) => {
-      v.onloadedmetadata = res;
-      v.onerror = () =>
-        rej(new Error(T("Video tidak bisa dibaca (coba format MP4)", "Cannot read the video (try MP4)")));
-    });
+    await anaVideoReady(v);
     try {
-      await v.play();
-      v.pause();
+      await _tmo(v.play(), 3000, "x");
     } catch (e) {}
+    v.pause();
+    // rekaman WebM dari browser (termasuk "Simpan video latihan" di aplikasi ini) tidak mencantumkan durasi:
+    // loncat ke ujung supaya browser menghitungnya
+    if (v.duration === Infinity)
+      await new Promise((res) => {
+        const tm = setTimeout(res, 8000);
+        v.ondurationchange = () => {
+          if (v.duration === Infinity) return;
+          clearTimeout(tm);
+          res();
+        };
+        v.currentTime = 1e7;
+      });
     const dur = v.duration;
-    if (!isFinite(dur) || dur < 2) throw new Error(T("Video terlalu pendek atau rusak", "Video too short or broken"));
-    const n = poseN(dur);
+    if (!isFinite(dur) || dur < minDur || !v.videoWidth)
+      throw new Error(T("Video terlalu pendek atau rusak", "Video too short or broken"));
     const sc = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight)),
       w = Math.round(v.videoWidth * sc),
-      h = Math.round(v.videoHeight * sc);
-    const cv = document.createElement("canvas");
+      h = Math.round(v.videoHeight * sc),
+      cv = document.createElement("canvas");
     cv.width = w;
     cv.height = h;
-    const ctx = cv.getContext("2d"),
-      pts = [],
-      ts = [],
-      vw = window.__anaView || "auto",
-      dg = poseDiag(),
-      zs = { n },
-      encs = [];
-    for (let i = 0; i < n; i++) {
-      const tt = dur * (0.02 + (0.96 * i) / (n - 1));
+    const ctx = cv.getContext("2d");
+    const grab = async (t) => {
       await new Promise((res) => {
         const tm = setTimeout(res, 6000);
         v.onseeked = () => {
           clearTimeout(tm);
           res();
         };
-        v.currentTime = tt;
+        v.currentTime = t;
       });
       ctx.drawImage(v, 0, 0, w, h);
-      let r;
-      try {
-        r = lm.detect(cv);
-      } catch (e) {
-        if (_poseCPU) throw e;
-        _poseCPU = true;
-        _poseLm = null;
-        lm = await loadPose();
-        r = lm.detect(cv);
-      }
+    };
+    return { v, dur, w, h, cv, grab, close };
+  } catch (e) {
+    close();
+    throw e;
+  }
+}
+// Pembaca pose: detect(cv). Bila GPU gagal di tengah jalan, sekali pindah ke mode CPU.
+async function poseReader(progress, numPoses) {
+  progress(T("Memuat model deteksi gerakan (sekali saja)...", "Loading motion model (one time)..."));
+  const R = { lm: null };
+  const load = async (say) => {
+    R.lm = await loadPose(say);
+    try {
+      await R.lm.setOptions({ numPoses });
+    } catch (e) {}
+  };
+  await load(progress);
+  R.detect = async (cv) => {
+    try {
+      return R.lm.detect(cv);
+    } catch (e) {
+      if (_poseCPU) throw e;
+      _poseCPU = true;
+      _poseLm = null;
+      await load();
+      return R.lm.detect(cv);
+    }
+  };
+  return R;
+}
+// Baca pose satu orang di sepanjang video. pad = bagian awal & akhir yang dilewati (0..1).
+// Hasil: fr [{t,p}] yang sudah dikonfirmasi, dur, dg (diagnosis), who (foto orang yang dianalisa), tlog + enc (log teknis).
+async function poseReadOne(file, pad, label, progress) {
+  const R = await poseReader(progress, 1),
+    o = await anaOpen(file);
+  try {
+    const { v, dur, w, h, cv } = o,
+      n = poseN(dur),
+      span = 1 - 2 * pad,
+      vw = window.__anaView || "auto",
+      dg = poseDiag(),
+      zs = { n },
+      enc = [],
+      fr = [];
+    for (let i = 0; i < n; i++) {
+      const t = dur * (pad + (span * i) / (n - 1));
+      await o.grab(t);
+      const r = await R.detect(cv);
       // frame biasa gagal (orang jauh / kecil): poseReadFrame mencari dengan zoom di resolusi asli
-      const { L, ok: okF } = poseReadFrame(r, w, h, vw, lm, v, zs, dg);
-      encs.push(poseEnc(L));
-      pts.push(okF ? L.map((p) => ({ x: p.x * w, y: p.y * h, v: p.visibility })) : null);
-      ts.push(tt);
-      if (i % 5 === 0) progress(T("Menganalisa gerakan ", "Analyzing motion ") + Math.round((i / n) * 100) + "%");
+      const { L, ok } = poseReadFrame(r, w, h, vw, R.lm, v, zs, dg);
+      enc.push(poseEnc(L));
+      fr.push({ t, p: ok ? L.map((q) => ({ x: q.x * w, y: q.y * h, v: q.visibility })) : null });
+      if (i % 5 === 0) progress(label + Math.round((i / n) * 100) + "%");
     }
     // subjek baru sah setelah 8 frame berturut-turut lolos plausible(); frame sebelum itu tidak dipakai
-    const cf = poseConfirmSeq(
-      pts.map((p, i) => ({ t: ts[i], p })),
-      true,
-    );
-    anaState.who = null;
-    const whoUrl = await poseWho(v, w, h, cf);
-    const lg = (ok, e, valid) =>
-      techLog("ana", {
-        mode,
+    const frc = poseConfirmSeq(fr, true);
+    return {
+      fr: frc,
+      dur,
+      dg,
+      who: await poseWho(v, w, h, frc),
+      enc: enc.slice(0, 240),
+      tlog: {
         src: "upload",
         multi: false,
         view: vw,
@@ -1061,29 +1122,40 @@ async function poseAnalyze(file, mode, st, progress) {
         n,
         w,
         h,
-        dt: +((dur * 0.96) / (n - 1)).toFixed(4),
+        dt: +((dur * span) / (n - 1)).toFixed(4),
         dg,
-        subs: [{ ok, err: tlErr(e), valid, fr: encs.slice(0, 240) }],
-      }).then(tlKeep);
-    try {
-      const res = poseScore(
-        cf.map((f) => f.p),
-        mode,
-        st,
-        dur,
-        null,
-        ts,
-      );
-      lg(true, null, res.data && res.data.conf / 100);
-      anaState.who = { url: whoUrl, file };
-      return res;
-    } catch (e) {
-      lg(false, e, e.lowValid);
-      if (e.lowValid !== undefined) e.message = poseDiagMsg(dg, e.lowValid);
-      throw e;
-    }
+      },
+    };
   } finally {
-    URL.revokeObjectURL(url);
+    o.close();
+  }
+}
+async function poseAnalyze(file, mode, st, progress) {
+  anaState.who = null;
+  const { fr, dur, dg, who, enc, tlog } = await poseReadOne(
+    file,
+    0.02,
+    T("Menganalisa gerakan ", "Analyzing motion "),
+    progress,
+  );
+  const lg = (ok, e, valid) =>
+    techLog("ana", { mode, ...tlog, subs: [{ ok, err: tlErr(e), valid, fr: enc }] }).then(tlKeep);
+  try {
+    const res = poseScore(
+      fr.map((f) => f.p),
+      mode,
+      st,
+      dur,
+      null,
+      fr.map((f) => f.t),
+    );
+    lg(true, null, res.data && res.data.conf / 100);
+    anaState.who = { url: who, file };
+    return res;
+  } catch (e) {
+    lg(false, e, e.lowValid);
+    if (e.lowValid !== undefined) e.message = poseDiagMsg(dg, e.lowValid);
+    throw e;
   }
 }
 // Pesan bila badan kurang terbaca: sebut penyebab utamanya supaya pelatih tahu harus memperbaiki apa.
@@ -1465,81 +1537,37 @@ function poseScore(pts, mode, st, dur, view, ts) {
   };
 }
 
-function anaFrames(file, n) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file),
-      v = document.createElement("video");
-    v.muted = true;
-    v.playsInline = true;
-    v.preload = "auto";
-    const fail = (m) => {
-      URL.revokeObjectURL(url);
-      reject(new Error(m));
-    };
-    v.onerror = () => fail(T("Video tidak bisa dibaca di browser ini", "This browser cannot read the video"));
-    v.onloadedmetadata = async () => {
-      try {
-        const dur = v.duration;
-        if (!v.videoWidth || !isFinite(dur) || dur <= 0)
-          return fail(T("Video tidak bisa dibaca di browser ini", "This browser cannot read the video"));
-        if (dur > 300) return fail(T("Video terlalu panjang (maks 5 menit)", "Video too long (max 5 minutes)"));
-        const sc = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight)),
-          w = Math.round(v.videoWidth * sc),
-          h = Math.round(v.videoHeight * sc);
-        const cv = document.createElement("canvas");
-        cv.width = w;
-        cv.height = h;
-        const cx = cv.getContext("2d"),
-          out = [];
-        for (let i = 0; i < n; i++) {
-          await new Promise((r) => {
-            const to = setTimeout(r, 8000);
-            v.onseeked = () => {
-              clearTimeout(to);
-              r();
-            };
-            v.currentTime = Math.min(dur - 0.05, (dur * (i + 0.5)) / n);
-          });
-          cx.drawImage(v, 0, 0, w, h);
-          out.push(cv.toDataURL("image/jpeg", 0.72).split(",")[1]);
-        }
-        URL.revokeObjectURL(url);
-        resolve(out);
-      } catch (e) {
-        fail(e.message);
-      }
-    };
-    v.src = url;
-  });
-}
-V.ana = () => {
-  const act = activeS(),
-    pool = act.filter((x) => x.foto),
-    hidden = act.length - pool.length;
-  const st = pool.find((x) => x.id === anaState.stu) || pool[0];
-  if (st) anaState.stu = st.id;
-  const modes = [
-    ["poomsae", "Poomsae"],
-    ["kyorugi", "Kyorugi (sparring)"],
-    ["umum", T("Latihan umum", "General training")],
-  ];
-  const res = anaState.res;
-  const intro = `<div class="top"><div><h1>${T("Analisa Video", "Video Analysis")}</h1><span class="mu">${T("Unggah video latihan, AI menilai 5 aspek dan hasilnya langsung masuk ke Penilaian & Grafik Keterampilan.", "Upload a training video; AI scores 5 aspects and the result goes straight into Evaluations & the Skill Chart.")} · ${esc(unitLabel())}</span></div></div>`;
-  if (!pool.length)
-    return (
-      need() +
-      intro +
-      `<div class="sec"><p class="mu">${T("Belum ada murid aktif dengan izin foto/video orang tua. Centang izin di menu Murid.", "No active students with parental photo/video consent yet. Tick the consent in the Students menu.")}</p></div>`
-    );
-  const form = `<div class="sec"><div class="f"><div><label>${T("Murid", "Student")}</label><select id="anaStu">${pool.map((x) => `<option value="${x.id}" ${x.id === st.id ? "selected" : ""}>${esc(x._n)} (${esc(x.unit)})</option>`).join("")}</select></div><div><label>${T("Jenis video", "Video type")}</label><select id="anaMode">${modes.map((m) => `<option value="${m[0]}" ${anaState.mode === m[0] ? "selected" : ""}>${m[1]}</option>`).join("")}</select></div><div><label>${T("Mesin analisa", "Analysis engine")}</label><select id="anaEngine"><option value="device" ${anaState.engine !== "cloud" ? "selected" : ""}>${T("Di perangkat ini (gratis, paling privat)", "On this device (free, most private)")}</option><option value="cloud" ${anaState.engine === "cloud" ? "selected" : ""}>${T("AI Cloud (cadangan, kirim gambar kecil)", "AI Cloud (backup, sends small frames)")}</option></select></div></div><div style="margin-top:12px"><label>${T("Video latihan (maks 5 menit, tidak diunggah/disimpan)", "Training video (max 5 min, not uploaded/stored)")}</label><input id="anaFile" type="file" accept="video/*">${anaState.file ? `<p class="mu" style="margin:6px 0 0;font-size:13px">🎞️ ${esc(anaState.file.name)}</p>` : ""}</div>${hidden ? `<p class="mu" style="font-size:12.5px;margin:10px 0 0">${hidden} ${T("murid tidak tampil karena belum ada izin foto/video.", "students hidden: no photo/video consent.")}</p>` : ""}<p style="margin-top:14px"><button class="btn" data-a="anaRun" ${anaState.busy ? "disabled" : ""}>${anaState.busy ? "⏳ " + esc(anaState.msg) : "🎥 " + T("Analisa Sekarang", "Analyze Now")}</button></p>${anaState.err ? `<span class="pill warn">${esc(anaState.err)}</span>` : ""}<p class="mu" style="font-size:12.5px;margin:10px 0 0">${anaState.engine === "cloud" ? T("Yang dikirim ke AI hanya beberapa gambar kecil dari video, plus usia dan sabuk. Nama murid tidak dikirim.", "Only a few small still frames plus age and belt are sent to the AI. The student's name is not sent.") : T("Video diproses langsung di perangkat ini dan tidak dikirim ke mana pun. Yang terukur: tinggi tendangan (Kelenturan), kedalaman kuda-kuda (Kekuatan), dan untuk sparring posisi guard serta jumlah tendangan (Kyorugi). Poomsae dan Disiplin tetap diisi pelatih. Tips: kamera diam, seluruh badan terlihat, satu murid, 10–30 detik.", "The video is processed on this device and sent nowhere. Measured: kick height (Flexibility), stance depth (Strength), and for sparring guard position and kick count (Kyorugi). Poomsae and Discipline are still filled in by the coach. Tips: steady camera, full body visible, one student, 10–30 seconds.")}</p></div>`;
-  let out = "";
-  if (res) {
-    out = `<div class="sec"><h2>✓ ${T("Sudah masuk ke Penilaian & Grafik Keterampilan", "Saved to Evaluations & Skill Chart")} <span class="pill">${T("Keyakinan AI", "AI confidence")}: ${esc(res.keyakinan || "-")}</span></h2><div class="kpis" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(95px,1fr))">${SK_EVAL_FIELDS.map((f) => `<div class="kpi"><strong>${res[f.key] || "–"}</strong>${isEN() ? f.en : f.id}</div>`).join("")}</div>${anaState.saved && anaState.saved.an ? fmtEvalNote({ an: anaState.saved.an }) : `<p style="margin:0 0 8px">${esc(res.catatan || "")}</p>`}<div class="note">${T('Hasil ini estimasi otomatis dan dicatat atas nama "Analisa Video AI". Bisa dibatalkan di sini atau dihapus di menu Penilaian.', 'This is an automatic estimate recorded as "Analisa Video AI". You can undo it here or delete it in Evaluations.')}</div><p style="margin-top:12px"><button class="btn ghost dn" data-a="anaUndo">↩️ ${T("Batalkan penilaian ini", "Undo this evaluation")}</button></p></div>`;
+async function anaFrames(file, n) {
+  const o = await anaOpen(file, 0.1),
+    out = [];
+  try {
+    if (o.dur > 300) throw new Error(T("Video terlalu panjang (maks 5 menit)", "Video too long (max 5 minutes)"));
+    for (let i = 0; i < n; i++) {
+      await o.grab(Math.min(o.dur - 0.05, (o.dur * (i + 0.5)) / n));
+      out.push(o.cv.toDataURL("image/jpeg", 0.72).split(",")[1]);
+    }
+    return out;
+  } finally {
+    o.close();
   }
-  return need() + intro + form + out;
-};
+}
+// Hasil analisa satu murid (Kyorugi / Latihan umum) yang sudah masuk Penilaian
+function anaResHtml() {
+  const res = anaState.res;
+  if (!res) return "";
+  return `<div class="sec"><h2>✓ ${T("Sudah masuk ke Penilaian & Grafik Keterampilan", "Saved to Evaluations & Skill Chart")} <span class="pill">${T("Keyakinan AI", "AI confidence")}: ${esc(res.keyakinan || "-")}</span></h2><div class="kpis" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(95px,1fr))">${SK_EVAL_FIELDS.map((f) => `<div class="kpi"><strong>${res[f.key] || "–"}</strong>${isEN() ? f.en : f.id}</div>`).join("")}</div>${anaState.saved && anaState.saved.an ? fmtEvalNote({ an: anaState.saved.an }) : `<p style="margin:0 0 8px">${esc(res.catatan || "")}</p>`}<div class="note">${T('Hasil ini estimasi otomatis dan dicatat atas nama "Analisa Video AI". Bisa dibatalkan di sini atau dihapus di menu Penilaian.', 'This is an automatic estimate recorded as "Analisa Video AI". You can undo it here or delete it in Evaluations.')}</div><p style="margin-top:12px"><button class="btn ghost dn" data-a="anaUndo">↩️ ${T("Batalkan penilaian ini", "Undo this evaluation")}</button></p></div>`;
+}
 
 // ===== ANALISA VIDEO: pilih orang di video, banyak murid sekaligus, pilih murid lebih cepat =====
+// Analisa bisa berjalan lama: bila selesai saat pengguna sudah pindah layar, layar itu tidak digambar ulang
+const anaDraw = () => cur === "ana" && draw();
+// Kemajuan analisa di tombol "Analisa Sekarang"
+const anaSay = (m) => {
+  const bt = document.querySelector('[data-pm="go"]');
+  if (bt) bt.textContent = "⏳ " + m;
+};
+// Analisa sedang berjalan? (memuat gambar untuk memilih orang tidak dihitung: itu bisa ditinggalkan kapan saja)
+const anaRunning = () => pmState.busy || (anaState.busy && !(anaState.pickOn && !anaState.prev));
 Object.assign(anaState, { pickOn: false, prev: null, prevT: 0.25, sel: [], q: "", multi: null, runId: 0 });
 const anaRecent = () => {
   try {
@@ -1603,30 +1631,6 @@ function poseBox(L) {
       : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, cx: hp.x, cy: hp.y };
 }
-const anaVideoReady = (v, ms) =>
-  new Promise((res, rej) => {
-    if (v.readyState >= 1) return res();
-    const t = setTimeout(
-      () =>
-        rej(
-          new Error(
-            T(
-              "Video tidak bisa dibuka (terlalu lama). Coba video lain, sebaiknya MP4 (H.264).",
-              "Could not open the video (timed out). Try another video, preferably MP4 (H.264).",
-            ),
-          ),
-        ),
-      ms || 20000,
-    );
-    v.onloadedmetadata = () => {
-      clearTimeout(t);
-      res();
-    };
-    v.onerror = () => {
-      clearTimeout(t);
-      rej(new Error(T("Video tidak bisa dibaca (coba format MP4)", "Cannot read the video (try MP4)")));
-    };
-  });
 async function anaPreview(tr) {
   const file = anaState.file;
   if (!file) return;
@@ -1642,44 +1646,17 @@ async function anaPreview(tr) {
   anaState.prev = null;
   say(T("Menyiapkan...", "Preparing..."));
   draw();
-  let url = "";
+  let o = null;
   try {
-    const lm = await loadPose(say);
+    const R = await poseReader(say, 6);
     if (myId !== anaState.runId) return;
     say(T("Membaca video...", "Reading the video..."));
-    url = URL.createObjectURL(file);
-    const v = document.createElement("video");
-    v.muted = true;
-    v.playsInline = true;
-    v.preload = "auto";
-    v.src = url;
-    await anaVideoReady(v);
-    try {
-      await _tmo(v.play(), 3000, "x");
-      v.pause();
-    } catch (e) {}
-    const dur = v.duration;
-    if (!isFinite(dur) || dur < 2) throw new Error(T("Video terlalu pendek atau rusak", "Video too short or broken"));
+    o = await anaOpen(file);
+    if (myId !== anaState.runId) return;
     say(T("Mencari orang di video...", "Finding people in the video..."));
-    const sc = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight)),
-      w = Math.round(v.videoWidth * sc),
-      h = Math.round(v.videoHeight * sc);
-    await new Promise((res) => {
-      const tm = setTimeout(res, 6000);
-      v.onseeked = () => {
-        clearTimeout(tm);
-        res();
-      };
-      v.currentTime = dur * (0.02 + 0.96 * tr);
-    });
-    const cv = document.createElement("canvas");
-    cv.width = w;
-    cv.height = h;
-    cv.getContext("2d").drawImage(v, 0, 0, w, h);
-    try {
-      await _tmo(lm.setOptions({ numPoses: 6 }), 8000, "x");
-    } catch (e) {}
-    const r = lm.detect(cv);
+    const { w, h, cv } = o;
+    await o.grab(o.dur * (0.02 + 0.96 * tr));
+    const r = await R.detect(cv);
     if (myId !== anaState.runId) return;
     const people = ((r && r.landmarks) || [])
       .filter((L) => plausible(L, w, h, { view: window.__anaView || "auto" }))
@@ -1691,12 +1668,12 @@ async function anaPreview(tr) {
   } catch (err) {
     if (myId === anaState.runId) anaState.err = err.message || String(err);
   } finally {
-    if (url) URL.revokeObjectURL(url);
+    if (o) o.close();
   }
   if (myId === anaState.runId) {
     anaState.busy = false;
     anaState.msg = "";
-    draw();
+    anaDraw();
   }
 }
 // Pelacakan beberapa orang antar-bagian video (koordinat 0..1). Jarak diukur relatif terhadap tinggi badan.
@@ -1761,68 +1738,21 @@ function anaTrack(dets, people, iSel) {
   return tracks;
 }
 async function poseAnalyzeMulti(file, mode, people, tr, progress) {
-  progress(T("Memuat model deteksi gerakan (sekali saja)...", "Loading motion model (one time)..."));
-  let lm = await loadPose(progress);
-  const setN = async () => {
-    try {
-      await lm.setOptions({ numPoses: Math.min(6, Math.max(3, people.length + 2)) });
-    } catch (e) {}
-  };
-  await setN();
-  const url = URL.createObjectURL(file),
-    v = document.createElement("video");
-  v.muted = true;
-  v.playsInline = true;
-  v.preload = "auto";
-  v.src = url;
+  const R = await poseReader(progress, Math.min(6, Math.max(3, people.length + 2))),
+    o = await anaOpen(file);
   try {
-    await new Promise((res, rej) => {
-      v.onloadedmetadata = res;
-      v.onerror = () =>
-        rej(new Error(T("Video tidak bisa dibaca (coba format MP4)", "Cannot read the video (try MP4)")));
-    });
-    try {
-      await v.play();
-      v.pause();
-    } catch (e) {}
-    const dur = v.duration;
-    if (!isFinite(dur) || dur < 2) throw new Error(T("Video terlalu pendek atau rusak", "Video too short or broken"));
-    const raw = mode === "__raw",
+    const { dur, w, h, cv } = o,
+      raw = mode === "__raw",
       n = poseN(dur),
       vw = window.__anaView || "auto",
       dg = poseDiag(),
       rawF = [],
+      dets = [],
       srcL = new WeakMap(),
       ts = Array.from({ length: n }, (_, i) => dur * (0.02 + (0.96 * i) / (n - 1)));
-    const sc = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight)),
-      w = Math.round(v.videoWidth * sc),
-      h = Math.round(v.videoHeight * sc);
-    const cv = document.createElement("canvas");
-    cv.width = w;
-    cv.height = h;
-    const ctx = cv.getContext("2d"),
-      dets = [];
     for (let i = 0; i < n; i++) {
-      await new Promise((res) => {
-        const tm = setTimeout(res, 6000);
-        v.onseeked = () => {
-          clearTimeout(tm);
-          res();
-        };
-        v.currentTime = dur * (0.02 + (0.96 * i) / (n - 1));
-      });
-      ctx.drawImage(v, 0, 0, w, h);
-      let r;
-      try {
-        r = lm.detect(cv);
-      } catch (e) {
-        if (_poseCPU) throw e;
-        _poseCPU = true;
-        _poseLm = null;
-        lm = await loadPose();
-        await setN();
-        r = lm.detect(cv);
-      }
+      await o.grab(ts[i]);
+      const r = await R.detect(cv);
       poseDiagAdd(dg, (r && r.landmarks) || [], w, h, { view: vw });
       rawF.push((r && r.landmarks) || []);
       dets.push(
@@ -1938,7 +1868,7 @@ async function poseAnalyzeMulti(file, mode, people, tr, progress) {
     }).then(tlKeep);
     return out;
   } finally {
-    URL.revokeObjectURL(url);
+    o.close();
   }
 }
 const ANA_COL = ["#C8102E", "#1D3FA6", "#1E7B4F", "#B7791F", "#6B2FA6", "#0E8A8A"];
@@ -1955,7 +1885,6 @@ function anaMultiHtml() {
     .join("");
   return `<div class="sec"><h2>${nOk ? "✓ " : ""}${nOk} ${T("murid masuk ke Penilaian & Grafik Keterampilan", "students saved to Evaluations & Skill Chart")}</h2>${mu.items.some((i) => i.warn) ? `<div class="note">⚠️ ${T("Ada dua orang yang sering sangat berdekatan, jadi pelacakan bisa tertukar. Cek apakah angkanya masuk akal untuk tiap murid.", "Two people were often very close together, so tracking may have swapped them. Check that each student's numbers look right.")}</div>` : ""}${cards}<div class="note">${T('Hasil ini estimasi otomatis dan dicatat atas nama "Analisa Video AI". Bisa dibatalkan di sini atau dihapus di menu Penilaian.', 'This is an automatic estimate recorded as "Analisa Video AI". You can undo it here or delete it in Evaluations.')}</div>${nOk ? `<p style="margin-top:12px"><button class="btn ghost dn" data-a="anaUndoMulti">↩️ ${T("Batalkan semua penilaian ini", "Undo all of these evaluations")}</button></p>` : ""}</div>`;
 }
-const __anaOrig = V.ana;
 // ===== ANALISA POOMSAE (standar penilaian World Taekwondo) =====
 // Telemetri sudut sendi, tempo, dan keseimbangan diekstrak di perangkat; video tidak diunggah.
 const PM_JURUS = [
@@ -2198,15 +2127,20 @@ async function pmAudio(file) {
     if (!file || file.size > 200e6) return null;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    const ctx = new AC(),
-      ab = await file.arrayBuffer();
-    const buf = await new Promise((res, rej) => {
-      const r = ctx.decodeAudioData(ab, res, rej);
-      if (r && r.then) r.then(res, rej);
-    });
+    const ab = await file.arrayBuffer(),
+      ctx = new AC();
+    let buf;
     try {
-      ctx.close && ctx.close();
-    } catch (e) {}
+      buf = await new Promise((res, rej) => {
+        const r = ctx.decodeAudioData(ab, res, rej);
+        if (r && r.then) r.then(res, rej);
+      });
+    } finally {
+      // selalu ditutup (juga untuk video tanpa suara): browser hanya mengizinkan beberapa AudioContext sekaligus
+      try {
+        ctx.close();
+      } catch (e) {}
+    }
     let d = buf.getChannelData(0);
     if (buf.numberOfChannels > 1) {
       const e2 = buf.getChannelData(1),
@@ -2243,94 +2177,14 @@ async function pmAudio(file) {
   }
 }
 async function pmExtract(file, progress) {
-  progress(T("Memuat model deteksi gerakan (sekali saja)...", "Loading motion model (one time)..."));
-  let lm = await loadPose(progress);
-  try {
-    await lm.setOptions({ numPoses: 1 });
-  } catch (e) {}
-  const url = URL.createObjectURL(file),
-    v = document.createElement("video");
-  v.muted = true;
-  v.playsInline = true;
-  v.preload = "auto";
-  v.src = url;
-  try {
-    await new Promise((res, rej) => {
-      v.onloadedmetadata = res;
-      v.onerror = () =>
-        rej(new Error(T("Video tidak bisa dibaca (coba format MP4)", "Cannot read the video (try MP4)")));
-    });
-    try {
-      await v.play();
-      v.pause();
-    } catch (e) {}
-    const dur = v.duration;
-    if (!isFinite(dur) || dur < 2) throw new Error(T("Video terlalu pendek atau rusak", "Video too short or broken"));
-    const n = poseN(dur);
-    const sc = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight)),
-      w = Math.round(v.videoWidth * sc),
-      h = Math.round(v.videoHeight * sc);
-    const cv = document.createElement("canvas");
-    cv.width = w;
-    cv.height = h;
-    const ctx = cv.getContext("2d"),
-      fr = [],
-      vw = window.__anaView || "auto",
-      dg = poseDiag(),
-      zs = { n },
-      encs = [];
-    for (let i = 0; i < n; i++) {
-      const t = dur * (0.01 + (0.98 * i) / (n - 1));
-      await new Promise((res) => {
-        const tm = setTimeout(res, 6000);
-        v.onseeked = () => {
-          clearTimeout(tm);
-          res();
-        };
-        v.currentTime = t;
-      });
-      ctx.drawImage(v, 0, 0, w, h);
-      let r;
-      try {
-        r = lm.detect(cv);
-      } catch (e) {
-        if (_poseCPU) throw e;
-        _poseCPU = true;
-        _poseLm = null;
-        lm = await loadPose();
-        r = lm.detect(cv);
-      }
-      const { L, ok: okF } = poseReadFrame(r, w, h, vw, lm, v, zs, dg);
-      encs.push(poseEnc(L));
-      fr.push({
-        t,
-        p: okF ? L.map((q) => ({ x: q.x * w, y: q.y * h, v: q.visibility })) : null,
-      });
-      if (i % 5 === 0) progress(T("Mengukur gerakan ", "Measuring motion ") + Math.round((i / n) * 100) + "%");
-    }
-    const frc = poseConfirmSeq(fr, true);
-    anaState.who = { url: await poseWho(v, w, h, frc), file };
-    return {
-      fr: frc,
-      dur,
-      dg,
-      tlog: {
-        mode: "poomsae",
-        src: "upload",
-        multi: false,
-        view: vw,
-        dur: Math.round(dur * 10) / 10,
-        n,
-        w,
-        h,
-        dt: +((dur * 0.98) / (n - 1)).toFixed(4),
-        dg,
-        enc: encs.slice(0, 240),
-      },
-    };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const { fr, dur, dg, who, enc, tlog } = await poseReadOne(
+    file,
+    0.01,
+    T("Mengukur gerakan ", "Measuring motion "),
+    progress,
+  );
+  anaState.who = { url: who, file };
+  return { fr, dur, dg, tlog: { mode: "poomsae", ...tlog, enc } };
 }
 function pmTelemetry(fr, dur, opt) {
   fr = poseSmoothFr(fr);
@@ -2926,20 +2780,17 @@ async function pmSaveEval(items) {
   undo.forEach((u) => anaRecentAdd(u.sid));
   return { docId, date, undo };
 }
-async function pmUndoEval(sv) {
-  const ex = findEvalDoc(sv.date, AI_COACH),
-    ev2 = { ...((ex && ex.ev) || {}) },
-    id0 = ex ? ex.id : sv.docId;
-  sv.undo.forEach((u) => {
-    if (u.prev) ev2[u.sid] = u.prev;
-    else delete ev2[u.sid];
+// Batalkan nilai dari AI: kembalikan nilai sebelumnya, atau hapus bila tadinya belum ada. list = [{sid, prev}]
+async function aiEvalUndo({ date, docId }, list) {
+  const ex = findEvalDoc(date, AI_COACH),
+    ev = { ...((ex && ex.ev) || {}) },
+    ref = db.collection("evaluations").doc(ex ? ex.id : docId);
+  list.forEach((u) => {
+    if (u.prev) ev[u.sid] = u.prev;
+    else delete ev[u.sid];
   });
-  if (Object.keys(ev2).length)
-    await db
-      .collection("evaluations")
-      .doc(id0)
-      .set({ date: sv.date, coach: AI_COACH, updatedAt: ymd() + " " + hm(), ev: ev2 });
-  else await db.collection("evaluations").doc(id0).delete();
+  if (Object.keys(ev).length) await ref.set({ date, coach: AI_COACH, updatedAt: ymd() + " " + hm(), ev });
+  else await ref.delete();
 }
 function pmSavedHtml() {
   const sv = pmState.saved;
@@ -3022,26 +2873,25 @@ async function pmRun() {
   pmState.busy = true;
   pmState.msg = T("Memulai...", "Starting...");
   draw();
+  const file = anaState.file;
   try {
-    let c =
-      pmState.cache && pmState.cache.kind === "one" && pmState.cache.file === anaState.file ? pmState.cache : null;
+    let c = pmState.cache && pmState.cache.kind === "one" && pmState.cache.file === file ? pmState.cache : null;
     if (!c) {
-      const { fr, dur, dg, tlog } = await pmExtract(anaState.file, (m) => {
+      const { fr, dur, dg, tlog } = await pmExtract(file, (m) => {
         pmState.msg = m;
-        const bt = document.querySelector('[data-pm="go"]');
-        if (bt) bt.textContent = "⏳ " + m;
+        anaSay(m);
       });
       pmState.msg = T("Membaca suara Kihap...", "Reading Kihap sound...");
-      draw();
+      anaDraw();
       c = pmState.cache = {
         kind: "one",
-        file: anaState.file,
+        file,
         fr,
         dur,
         dg,
         tlog,
         fresh: true,
-        audio: await pmAudio(anaState.file),
+        audio: await pmAudio(file),
       };
     }
     pmState.repName = free ? String(pmState.fname || "").trim() : "";
@@ -3064,7 +2914,7 @@ async function pmRun() {
   }
   pmState.busy = false;
   pmState.msg = "";
-  draw();
+  anaDraw();
   uxScroll();
 }
 async function pmRunMulti() {
@@ -3091,30 +2941,30 @@ async function pmRunMulti() {
   pmState.busy = true;
   pmState.msg = T("Memulai...", "Starting...");
   draw();
+  const file = anaState.file;
   try {
     const key = asg.map((x) => x.n).join(",") + "@" + anaState.prev.t;
     let c =
       pmState.cache &&
       pmState.cache.kind === "multi" &&
-      pmState.cache.file === anaState.file &&
+      pmState.cache.file === file &&
       pmState.cache.key === key
         ? pmState.cache
         : null;
     if (!c) {
-      const rw = await poseAnalyzeMulti(anaState.file, "__raw", people, anaState.prev.t, (m) => {
+      const rw = await poseAnalyzeMulti(file, "__raw", people, anaState.prev.t, (m) => {
         pmState.msg = m;
-        const bt = document.querySelector('[data-pm="go"]');
-        if (bt) bt.textContent = "⏳ " + m;
+        anaSay(m);
       });
       pmState.msg = T("Membaca suara Kihap...", "Reading Kihap sound...");
-      draw();
+      anaDraw();
       c = pmState.cache = {
         kind: "multi",
-        file: anaState.file,
+        file,
         key,
         rw,
         fresh: true,
-        audio: await pmAudio(anaState.file),
+        audio: await pmAudio(file),
       };
     }
     const rw = c.rw,
@@ -3174,7 +3024,7 @@ async function pmRunMulti() {
   }
   pmState.busy = false;
   pmState.msg = "";
-  draw();
+  anaDraw();
   uxScroll();
 }
 // Analisa bebas untuk Kyorugi / Latihan umum: hasil ditampilkan saja, tidak disimpan
@@ -3188,8 +3038,7 @@ async function fkRun() {
   try {
     const prog = (m) => {
       pmState.msg = m;
-      const bt = document.querySelector('[data-pm="go"]');
-      if (bt) bt.textContent = "⏳ " + m;
+      anaSay(m);
     };
     if (multi) {
       if (!anaState.sel.length || !anaState.prev)
@@ -3212,7 +3061,7 @@ async function fkRun() {
   }
   pmState.busy = false;
   pmState.msg = "";
-  draw();
+  anaDraw();
   uxScroll();
 }
 async function uxGo() {
@@ -3223,23 +3072,7 @@ async function uxGo() {
     multi = uxMulti();
   if (mode === "poomsae") return multi ? pmRunMulti() : pmRun();
   if (free) return fkRun();
-  if (multi) {
-    try {
-      await anaRunMulti();
-    } catch (err) {
-      anaState.err = err.message || String(err);
-      anaState.busy = false;
-      anaState.msg = "";
-      draw();
-    }
-    return;
-  }
-  const el = document.createElement("button");
-  el.dataset.a = "anaRun";
-  el.style.display = "none";
-  document.body.appendChild(el);
-  el.click();
-  el.remove();
+  return multi ? anaRunMulti() : anaRunOne();
 }
 function fkHtml() {
   const fk = pmState.fk;
@@ -3325,15 +3158,9 @@ function uxSetPeople(v) {
   draw();
 }
 function uxSet(k, v) {
-  const clr = () => {
-    pmState.rep = null;
-    pmState.multi = null;
-    pmState.saved = null;
-    pmState.saveErr = "";
-    pmState.ai = "";
-  };
+  if (liveState.rec) return toast(T("Selesaikan rekaman dulu", "Finish the recording first"));
+  if (anaRunning()) return toast(T("Tunggu analisa selesai dulu", "Wait for the analysis to finish"));
   if (k === "anaMode") {
-    if (liveState.rec) return toast(T("Selesaikan rekaman dulu", "Finish the recording first"));
     const wasP = anaState.mode === "poomsae";
     anaState.mode = v;
     if ((liveState.active || liveState.starting) && wasP !== (v === "poomsae")) liveOff();
@@ -3371,19 +3198,19 @@ function uxSet(k, v) {
   }
   if (k === "pmCtx") {
     pmState.ctx = v;
-    clr();
+    pmReset();
     draw();
     return;
   }
   if (k === "pmSlow") {
     pmState.slow = v;
-    clr();
+    pmReset();
     draw();
     return;
   }
   if (k === "pmKihapM") {
     pmState.kihapManual = v;
-    clr();
+    pmReset();
     draw();
     return;
   }
@@ -3469,9 +3296,7 @@ const UX_HELP = {
   ],
 };
 V.ana = () => {
-  const orig = __anaOrig(),
-    noPool = !anaPool().length;
-  if (orig.indexOf('id="anaMode"') < 0 && !noPool) return orig;
+  const noPool = !anaPool().length;
   // belum ada murid dengan izin foto/video: Analisa bebas & kamera live tetap bisa dipakai (hasil tidak disimpan)
   if (noPool) pmState.free = true;
   const pool = anaPool(),
@@ -3484,12 +3309,10 @@ V.ana = () => {
     live = pmState.source === "live",
     multi = !live && uxMulti();
   if (!live && (liveState.active || liveState.starting)) setTimeout(liveOff, 0);
-  const mark = '<div class="sec"><h2>✓',
-    ix = orig.indexOf(mark),
-    origRes = ix >= 0 ? orig.slice(ix) : "";
   const busy = pmState.busy || anaState.busy,
     msg = pmState.busy ? pmState.msg : anaState.msg,
-    err = pmState.err || anaState.err;
+    err = pmState.err || anaState.err,
+    lock = anaRunning() ? "disabled" : "";
   const h = UX_HELP[mode] || UX_HELP.umum,
     kat = pmState.kat || (!free && st && st.b) || "";
   const miss = live ? [] : uxMissing();
@@ -3553,14 +3376,14 @@ V.ana = () => {
   // 2. video / kamera
   const s2 = live
     ? liveCardHtml()
-    : `<div class="sec"><div class="ux-step"><i>2</i>${T("Video", "Video")}</div><label class="upl ${anaState.file ? "on" : ""}" for="anaFile"><span style="font-size:26px">${anaState.file ? "✅" : "📁"}</span><span style="min-width:0"><span style="display:block;overflow-wrap:anywhere">${anaState.file ? esc(anaState.file.name) : T("Ketuk untuk memilih video", "Tap to choose a video")}</span><span class="mu" style="display:block;font-size:12.5px;font-weight:400">${anaState.file ? T("Ketuk untuk mengganti", "Tap to change") : T("Kamera diam, seluruh badan terlihat, 10–30 detik. Rekam dengan suara untuk Kihap.", "Steady camera, full body visible, 10–30 s. Record with sound for Kihap.")}</span></span><input id="anaFile" type="file" accept="video/*"></label></div>`;
+    : `<div class="sec"><div class="ux-step"><i>2</i>${T("Video", "Video")}</div><label class="upl ${anaState.file ? "on" : ""}" for="anaFile"><span style="font-size:26px">${anaState.file ? "✅" : "📁"}</span><span style="min-width:0"><span style="display:block;overflow-wrap:anywhere">${anaState.file ? esc(anaState.file.name) : T("Ketuk untuk memilih video", "Tap to choose a video")}</span><span class="mu" style="display:block;font-size:12.5px;font-weight:400">${anaState.file ? T("Ketuk untuk mengganti", "Tap to change") : T("Kamera diam, seluruh badan terlihat, 10–30 detik. Rekam dengan suara untuk Kihap.", "Steady camera, full body visible, 10–30 s. Record with sound for Kihap.")}</span></span><input id="anaFile" type="file" accept="video/*" ${lock}></label></div>`;
   // 3. peserta
   const s3 = live
     ? ""
     : `<div class="sec"><div class="ux-step"><i>3</i>${multi ? T("Pilih orang di video", "Pick people in the video") : T("Peserta", "Participant")}</div>${multi ? uxPickHtml() : free ? `<label class="ux-l">${T("NAMA (OPSIONAL)", "NAME (OPTIONAL)")}</label><input id="pmFname" value="${esc(pmState.fname)}" maxlength="40" placeholder="${T("mis. nama sendiri", "e.g. your own name")}">` : `<label class="ux-l">${T("MURID", "STUDENT")}</label>${anaStuHtml(st)}`}</div>`;
   // 4. pengaturan
   const n4 = live ? 3 : 4;
-  const poomsaeSet = `<label class="ux-l">${T("NAMA JURUS", "POOMSAE")}</label><select id="pmJurus">${PM_JURUS.map((j) => `<option ${pmState.jurus === j ? "selected" : ""}>${j}</option>`).join("")}</select>
+  const poomsaeSet = `<label class="ux-l">${T("NAMA JURUS", "POOMSAE")}</label><select id="pmJurus" ${lock}>${PM_JURUS.map((j) => `<option ${pmState.jurus === j ? "selected" : ""}>${j}</option>`).join("")}</select>
       <label class="ux-l">${T("KATEGORI / SABUK", "CATEGORY / BELT")}</label><input id="pmKat" value="${esc(kat)}" placeholder="${T("mis. Cadet, Sabuk Hijau", "e.g. Cadet, Green Belt")}">
       <label class="ux-l">${T("KONTEKS", "CONTEXT")}</label>${uxSeg(
         "pmCtx",
@@ -3622,7 +3445,7 @@ V.ana = () => {
   const res =
     vidCardHtml() +
     (!multi && (isP ? pmState.rep : free ? pmState.fk : anaState.res) ? whoHtml() : "") +
-    (isP ? pmResultsHtml() : free ? fkHtml() : origRes + anaMultiHtml());
+    (isP ? pmResultsHtml() : free ? fkHtml() : anaResHtml() + anaMultiHtml());
   const ghost =
     res && anaState.lastLogId && anaState.ghostSent !== anaState.lastLogId
       ? `<p class="mu" style="margin:-4px 0 16px;font-size:13px;text-align:center">👻 ${T("Hasil aneh, atau ada kerangka di benda (botol, kursi, bayangan)?", "Odd result, or a skeleton on an object (bottle, chair, shadow)?")} <button class="btn ghost" data-tl="ghost" style="padding:4px 12px;font-size:13px">${T("Laporkan", "Report")}</button></p>`
@@ -3661,6 +3484,7 @@ const liveState = {
   buf: null,
   wake: null,
   offCount: 0,
+  run: 0,
 };
 // ===== Rekam video AR dari kamera live: gambar kamera + kerangka/label + suara (Kihap ikut terekam) =====
 // Video hanya disimpan di perangkat ini (unduh / simpan ke galeri), tidak pernah diunggah.
@@ -3901,6 +3725,9 @@ new MutationObserver(() => {
 async function liveOn() {
   const L = liveState;
   if (L.active || L.starting) return;
+  // nomor sesi: bila kamera dimatikan / ganti layar saat izin atau model masih dimuat, sesi ini berhenti di tengah jalan
+  const my = ++L.run,
+    dead = () => my !== L.run;
   L.starting = true;
   L.err = "";
   L.msg = T("Meminta izin kamera...", "Requesting camera permission...");
@@ -3942,11 +3769,14 @@ async function liveOn() {
         );
       }
     }
+    if (dead()) return stream.getTracks().forEach((t) => t.stop());
+    L.stream = stream; // dicatat sekarang supaya liveOff bisa mematikan kamera walau model gagal dimuat
     say(T("Memuat model deteksi gerakan...", "Loading motion model..."));
     const lm = await loadPose(say);
     try {
       await lm.setOptions({ numPoses: 6 });
     } catch (e) {}
+    if (dead()) return;
     const v = document.createElement("video");
     v.muted = true;
     v.playsInline = true;
@@ -3959,6 +3789,7 @@ async function liveOn() {
     try {
       await v.play();
     } catch (e) {}
+    if (dead()) return;
     const cv = document.createElement("canvas");
     cv.width = v.videoWidth || 1280;
     cv.height = v.videoHeight || 720;
@@ -4003,10 +3834,11 @@ async function liveOn() {
     if (L.hasMic) {
       try {
         const AC = window.AudioContext || window.webkitAudioContext,
-          ac = new AC();
+          ac = (L.ac = new AC());
         try {
           await ac.resume();
         } catch (e) {}
+        if (dead()) return;
         const src = ac.createMediaStreamSource(stream),
           hp = ac.createBiquadFilter(),
           lp = ac.createBiquadFilter(),
@@ -4019,7 +3851,6 @@ async function liveOn() {
         src.connect(hp);
         hp.connect(lp);
         lp.connect(an);
-        L.ac = ac;
         L.an = an;
         L.buf = new Float32Array(an.fftSize);
         L.micT = setInterval(liveMicTick, 20);
@@ -4028,24 +3859,30 @@ async function liveOn() {
       }
     }
     try {
-      if (navigator.wakeLock) L.wake = await navigator.wakeLock.request("screen");
+      if (navigator.wakeLock) {
+        const wl = await navigator.wakeLock.request("screen");
+        if (dead()) return wl.release();
+        L.wake = wl;
+      }
     } catch (e) {}
+    if (dead()) return;
     L.active = true;
     L.starting = false;
     L.msg = "";
-    draw();
+    anaDraw();
     liveAttach();
     liveLoop();
   } catch (err) {
-    L.starting = false;
+    if (dead()) return;
     L.msg = "";
     L.err = err.message || String(err);
     liveOff();
-    draw();
+    anaDraw();
   }
 }
 function liveOff() {
   const L = liveState;
+  L.run++;
   if (VR.rec) liveVidStop(false);
   clearTimeout(L.loopT);
   clearInterval(L.micT);
@@ -4553,13 +4390,6 @@ document.addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if (t.id === "uxSource") {
-    pmState.source = t.value;
-    liveOff();
-    pmReset();
-    draw();
-    return;
-  }
   if (t.dataset && t.dataset.livesel !== undefined) {
     const x = liveState.sel[t.dataset.livesel];
     if (!x) return;
@@ -4594,38 +4424,6 @@ function pmResultsHtml() {
 }
 document.addEventListener("change", (e) => {
   const t = e.target;
-  if (t.id === "anaMode") {
-    setTimeout(() => {
-      pmReset();
-      draw();
-    }, 0);
-    return;
-  }
-  if (t.id === "pmTarget") {
-    pmState.free = t.value === "free";
-    pmReset();
-    draw();
-    return;
-  }
-  if (t.id === "uxPeople") {
-    pmState.people = t.value;
-    pmReset();
-    anaState.sel = [];
-    anaState.multi = null;
-    anaState.res = null;
-    if (t.value === "multi" && ROLE === "owner") {
-      anaState.pickOn = true;
-      if (anaState.file) {
-        anaPreview(anaState.prevT);
-        return;
-      }
-    } else {
-      anaState.pickOn = false;
-      anaState.prev = null;
-    }
-    draw();
-    return;
-  }
   if (t.id === "anaFile") {
     pmReset();
     pmState.cache = null;
@@ -4638,25 +4436,9 @@ document.addEventListener("change", (e) => {
     }, 60);
     return;
   }
-  if (t.id === "pmCtx" || t.id === "pmSlow" || t.id === "pmKihapM") {
-    if (t.id === "pmCtx") pmState.ctx = t.value;
-    else if (t.id === "pmSlow") pmState.slow = t.value;
-    else pmState.kihapManual = t.value;
-    pmState.rep = null;
-    pmState.multi = null;
-    pmState.saved = null;
-    pmState.saveErr = "";
-    pmState.ai = "";
-    draw();
-    return;
-  }
   if (t.id === "pmJurus") {
     pmState.jurus = t.value;
-    pmState.rep = null;
-    pmState.multi = null;
-    pmState.saved = null;
-    pmState.saveErr = "";
-    pmState.ai = "";
+    pmReset();
     try {
       localStorage.setItem("pm_jurus", t.value);
     } catch (x) {}
@@ -4745,7 +4527,7 @@ document.addEventListener(
       const sv = pmState.saved;
       if (!sv) return;
       try {
-        await pmUndoEval(sv);
+        await aiEvalUndo(sv, sv.undo);
         pmState.saved = null;
         toast(T("Penilaian dibatalkan", "Evaluation undone"));
       } catch (err) {
@@ -4793,7 +4575,7 @@ document.addEventListener(
         it.aiErr = err.message || String(err);
       }
       it.aiBusy = false;
-      draw();
+      anaDraw();
       return;
     }
     if (a === "copy" && pmState.rep) {
@@ -4832,13 +4614,15 @@ document.addEventListener(
         pmState.aiErr = err.message || String(err);
       }
       pmState.aiBusy = false;
-      draw();
+      anaDraw();
     }
   },
   true,
 );
 
-async function anaSaveOut(out, mode) {
+// Simpan hasil analisa ke lembar penilaian "Analisa Video AI" hari ini (dirata-rata bila murid sudah dinilai hari ini).
+// out = [{st, result | error, an?}]. Mengembalikan {docId, date, items}; tiap item bertanda saved atau error.
+async function anaSaveItems(out, mode) {
   if (!db) throw new Error(T("Masukkan PIN terlebih dahulu", "Enter PIN first"));
   const date = ymd(),
     ex = findEvalDoc(date, AI_COACH),
@@ -4858,7 +4642,10 @@ async function anaSaveOut(out, mode) {
     if (!Object.keys(entry).length) {
       items.push({
         ...o,
-        error: T("Tidak ada aspek yang bisa dinilai dari video ini", "No aspect could be scored from this video"),
+        error: T(
+          "Tidak ada aspek yang bisa dinilai dari video ini. Pastikan seluruh badan terlihat dan ada gerakan tendangan atau kuda-kuda.",
+          "No aspect could be scored from this video. Make sure the whole body is visible and kicks or stances are shown.",
+        ),
       });
       continue;
     }
@@ -4873,7 +4660,7 @@ async function anaSaveOut(out, mode) {
       else if (b0) mm[f.key] = b0;
       else if (hasA) mm[f.key] = a0;
     });
-    const an = Object.assign({ src: "device", m: mode }, o.result.data || {}, anaCtx(st, date, mode));
+    const an = o.an || Object.assign({ src: "device", m: mode }, o.result.data || {}, anaCtx(st, date, mode));
     an.cnt = old && old.an && old.an.cnt ? old.an.cnt + 1 : old ? 2 : 1;
     mm.an = an;
     mm.n = "🎥 Analisa video";
@@ -4885,21 +4672,79 @@ async function anaSaveOut(out, mode) {
       .collection("evaluations")
       .doc(docId)
       .set({ date, coach: AI_COACH, updatedAt: ymd() + " " + hm(), ev });
-  anaState.multi = { docId, date, items };
   items.filter((i) => i.saved).forEach((i) => anaRecentAdd(i.st.id));
+  return { docId, date, items };
+}
+async function anaSaveOut(out, mode) {
+  const { items } = (anaState.multi = await anaSaveItems(out, mode));
   if (!items.some((i) => i.saved)) anaState.err = items.map((i) => i.error).filter(Boolean)[0] || "";
+}
+// Kyorugi / Latihan umum, satu murid
+async function anaRunOne() {
+  const st = S.find((x) => x.id === anaState.stu);
+  if (!st) return toast(T("Pilih murid dulu", "Select a student first"));
+  if (!st.foto) return toast(T("Murid ini belum punya izin foto/video", "This student has no photo/video consent"));
+  const { file, mode } = anaState,
+    cloud = anaState.engine === "cloud",
+    myId = ++anaState.runId,
+    on = () => myId === anaState.runId, // false setelah "Batal": hasilnya tidak boleh ikut tersimpan
+    say = (m) => {
+      if (!on()) return;
+      anaState.msg = m;
+      anaSay(m);
+    };
+  anaState.busy = true;
+  anaState.res = null;
+  anaState.err = "";
+  anaState.msg = T("Mengambil gambar dari video...", "Extracting frames...");
+  draw();
+  try {
+    let result,
+      an = null;
+    if (cloud) {
+      const frames = await anaFrames(file, mode === "kyorugi" ? 12 : 10);
+      if (!on()) return;
+      say(T("Menganalisa (±15–40 detik)...", "Analyzing (~15–40s)..."));
+      const r = await fetch("/api/analyze", {
+        method: "POST",
+        headers: __hdr({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode, lang, student: { age: st.a || null, belt: st.b, gender: st.gender || "" }, frames }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.result) throw new Error(d.error || "HTTP " + r.status);
+      result = d.result;
+      an = {
+        src: "cloud",
+        m: mode,
+        txt: String(result.catatan || "").slice(0, 300),
+        tips: (result.saran || []).slice(0, 3).map((x) => String(x).slice(0, 160)),
+      };
+    } else result = await poseAnalyze(file, mode, st, say);
+    if (!on()) return;
+    const sv = await anaSaveItems([{ st, result, an }], mode),
+      it = sv.items[0];
+    if (it.error) throw new Error(it.error);
+    anaState.saved = { date: sv.date, docId: sv.docId, sid: st.id, prev: it.prev, an: it.an };
+    anaState.res = result;
+  } catch (err) {
+    if (on()) anaState.err = err.message || String(err);
+  }
+  if (on()) {
+    anaState.busy = false;
+    anaState.msg = "";
+    anaDraw();
+  }
 }
 async function anaRunMulti() {
   const asg = anaState.sel.filter((s) => s.sid);
   if (!asg.length)
     return toast(T("Pilih murid untuk orang yang diketuk dulu", "Assign a student to the tapped people first"));
   if (!anaState.file || !anaState.prev) return toast(T("Pilih video dulu", "Choose a video first"));
-  if (!db) throw new Error(T("Masukkan PIN terlebih dahulu", "Enter PIN first"));
   const people = asg
     .map((s) => ({ n: s.n, st: S.find((x) => x.id === s.sid), box: anaState.prev.people.find((p) => p.n === s.n) }))
     .filter((p) => p.st && p.box);
   if (people.some((p) => !p.st.foto))
-    throw new Error(T("Ada murid tanpa izin foto/video", "A student has no photo/video consent"));
+    return toast(T("Ada murid tanpa izin foto/video", "A student has no photo/video consent"));
   const myId = ++anaState.runId;
   anaState.busy = true;
   anaState.multi = null;
@@ -4912,8 +4757,7 @@ async function anaRunMulti() {
     const out = await poseAnalyzeMulti(anaState.file, mode, people, anaState.prev.t, (m) => {
       if (myId !== anaState.runId) return;
       anaState.msg = m;
-      const bt = document.getElementById("anaMultiBtn");
-      if (bt) bt.textContent = "⏳ " + m;
+      anaSay(m);
     });
     if (myId !== anaState.runId) return;
     await anaSaveOut(out, mode);
@@ -4923,19 +4767,10 @@ async function anaRunMulti() {
   if (myId === anaState.runId) {
     anaState.busy = false;
     anaState.msg = "";
-    draw();
+    anaDraw();
   }
 }
-const ANA_ACT = new Set([
-  "anaPickOn",
-  "anaPickOff",
-  "anaPickMark",
-  "anaPickRm",
-  "anaChip",
-  "anaRunMulti",
-  "anaUndoMulti",
-  "anaCancel",
-]);
+const ANA_ACT = new Set(["anaPickMark", "anaPickRm", "anaChip", "anaUndo", "anaUndoMulti", "anaCancel"]);
 document.addEventListener(
   "click",
   async (e) => {
@@ -4946,15 +4781,6 @@ document.addEventListener(
     e.preventDefault();
     const a = b.dataset.a;
     try {
-      if (a === "anaPickOn") {
-        if (!anaState.file) return toast(T("Pilih video dulu", "Choose a video first"));
-        anaState.pickOn = true;
-        anaState.multi = null;
-        anaState.res = null;
-        anaState.sel = [];
-        await anaPreview(anaState.prevT);
-        return;
-      }
       if (a === "anaCancel") {
         anaState.runId++;
         anaState.busy = false;
@@ -4962,12 +4788,6 @@ document.addEventListener(
         anaState.err = "";
         if (!anaState.prev) anaState.pickOn = false;
         toast(T("Dibatalkan", "Cancelled"));
-        return draw();
-      }
-      if (a === "anaPickOff") {
-        anaState.pickOn = false;
-        anaState.prev = null;
-        anaState.sel = [];
         return draw();
       }
       if (a === "anaPickMark") {
@@ -5000,29 +4820,22 @@ document.addEventListener(
         }
         return draw();
       }
-      if (a === "anaRunMulti") {
-        if (anaState.busy) return;
-        await anaRunMulti();
-        return;
+      if (a === "anaUndo") {
+        const sv = anaState.saved;
+        if (sv) await aiEvalUndo(sv, [sv]);
+        anaState.res = null;
+        anaState.saved = null;
+        anaState.file = null;
+        toast(T("Penilaian AI dibatalkan", "AI evaluation undone"));
+        return draw();
       }
       if (a === "anaUndoMulti") {
         const mu = anaState.multi;
         if (!mu || !db) return;
-        const ex = findEvalDoc(mu.date, AI_COACH),
-          ev2 = { ...((ex && ex.ev) || {}) },
-          id0 = ex ? ex.id : mu.docId;
-        mu.items
-          .filter((i) => i.saved)
-          .forEach((i) => {
-            if (i.prev) ev2[i.st.id] = i.prev;
-            else delete ev2[i.st.id];
-          });
-        if (Object.keys(ev2).length)
-          await db
-            .collection("evaluations")
-            .doc(id0)
-            .set({ date: mu.date, coach: AI_COACH, updatedAt: ymd() + " " + hm(), ev: ev2 });
-        else await db.collection("evaluations").doc(id0).delete();
+        await aiEvalUndo(
+          mu,
+          mu.items.filter((i) => i.saved).map((i) => ({ sid: i.st.id, prev: i.prev })),
+        );
         anaState.multi = null;
         anaState.file = null;
         anaState.prev = null;
@@ -5072,11 +4885,7 @@ document.addEventListener(
         return;
       }
       s.sid = t.value;
-      const bt = document.getElementById("anaMultiBtn");
-      if (bt) {
-        bt.disabled = !anaCount() || anaState.busy;
-        bt.textContent = "🎥 " + T("Analisa ", "Analyze ") + anaCount() + " " + T("murid", "student(s)");
-      }
+      draw(); // tombol "Analisa Sekarang" ikut aktif begitu orang yang diketuk sudah punya murid
       return;
     }
     if (t.id === "anaT") {

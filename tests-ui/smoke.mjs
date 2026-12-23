@@ -263,6 +263,96 @@ if (!(await page.evaluate(() => window.__printed === 1))) bad(where, "tombol cet
 await page.click('[data-ck="close"]');
 if (await page.locator("#cetak, #cetakCss").count()) bad(where, "layar cetak tidak tertutup");
 
+// ---- Analisa Video: alur tombol, batal, pindah layar, video tanpa durasi (model deteksi diganti tiruan, jadi tanpa internet) ----
+where = "Analisa Video";
+{
+  await page.evaluate(async () => {
+    for (const id of ["dua", "adik"]) await db.collection("students").doc(id).update({ foto: true });
+    cur = "ana";
+    draw();
+  });
+  await page.waitForSelector("#anaFile", { state: "attached", timeout: 15000 }).catch(() => bad(where, "layar tidak tampil"));
+  const r = await page.evaluate(async () => {
+    const out = [], tunggu = (ms) => new Promise((r) => setTimeout(r, ms)), el = (q) => document.querySelector(q), nEv = () => JSON.stringify(E.filter((e) => /analisa-video-ai/.test(e.id)));
+    window.techLog = async () => null;
+    window.loadPose = async () => ({ setOptions: async () => {}, detect: () => ({ landmarks: [] }) });
+    // rekaman WebM buatan browser: durasinya tidak tercantum (Infinity)
+    const cv = Object.assign(document.createElement("canvas"), { width: 320, height: 480 }), cx = cv.getContext("2d");
+    const mr = new MediaRecorder(cv.captureStream(15), { mimeType: "video/webm" }), bag = [];
+    mr.ondataavailable = (e) => bag.push(e.data);
+    const iv = setInterval(() => { cx.fillStyle = `hsl(${Date.now() % 360} 80% 50%)`; cx.fillRect(0, 0, 320, 480); }, 50);
+    mr.start(1000); // dipotong per detik seperti "Simpan video latihan"
+    await tunggu(2700);
+    await new Promise((r) => { mr.onstop = r; mr.stop(); });
+    clearInterval(iv);
+    const file = new File(bag, "latihan.webm", { type: "video/webm" });
+    const e1 = await poseAnalyze(file, "umum", S.find((s) => s.id === "dua"), () => {}).then(() => "", (e) => e.message);
+    if (/terlalu pendek|rusak/.test(e1)) out.push("rekaman dari aplikasi sendiri ditolak: " + e1);
+
+    // beberapa orang: memilih murid di daftar langsung mengaktifkan tombol
+    const px = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+    Object.assign(anaState, { mode: "umum", file, pickOn: true, sel: [{ n: 1, sid: "" }], prev: { t: 0.1, w: 1, h: 1, img: px, people: [{ n: 1, x: 0.2, y: 0.1, w: 0.3, h: 0.7, cx: 0.35, cy: 0.5, thumb: px }] } });
+    Object.assign(pmState, { free: false, people: "multi", source: "upload" });
+    draw();
+    const go = () => el('[data-pm="go"]');
+    const pilih = el("select[data-anasel]");
+    if (!pilih) out.push("pilihan murid untuk orang yang diketuk tidak ada");
+    else {
+      pilih.value = "dua";
+      pilih.dispatchEvent(new Event("change", { bubbles: true }));
+      if (!go() || go().disabled) out.push("tombol Analisa tetap mati setelah murid dipilih");
+    }
+
+    // batal di tengah analisa: nilai tidak boleh tersimpan
+    Object.assign(anaState, { pickOn: false, sel: [], prev: null, stu: "dua" });
+    pmState.people = "one";
+    let selesai;
+    window.poseAnalyze = () => new Promise((r) => (selesai = () => r({ kekuatan: 5, kelenturan: 5, catatan: "uji", keyakinan: "tinggi" })));
+    draw();
+    const awal = nEv();
+    go().click();
+    await tunggu(50);
+    if (!el("#anaFile") || !el("#anaFile").disabled) out.push("video masih bisa diganti saat analisa berjalan");
+    el('[data-a="anaCancel"]').click();
+    selesai();
+    await tunggu(900);
+    if (nEv() !== awal) out.push("hasil tetap tersimpan setelah Batal");
+
+    // pindah layar saat analisa berjalan: isian di layar lain tidak hilang, nilai tersimpan, lalu bisa dibatalkan
+    draw();
+    go().click();
+    await tunggu(50);
+    cur = "mur";
+    draw();
+    const cari = el("#fSearchInp");
+    if (cari) cari.value = "ketikan";
+    selesai();
+    await tunggu(900);
+    if (cari && !(document.contains(cari) || (el("#fSearchInp") || {}).value === "ketikan")) out.push("isian di layar lain hilang saat analisa selesai");
+    if (nEv() === awal) out.push("hasil analisa tidak tersimpan");
+    cur = "ana";
+    draw();
+    const undo = el('[data-a="anaUndo"]');
+    if (!undo) out.push("hasil analisa tidak tampil");
+    else { undo.click(); await tunggu(900); if (nEv() !== awal) out.push("Batalkan penilaian ini tidak mengembalikan nilai"); }
+
+    // kamera dimatikan saat izin / model masih dimuat: kamera harus benar-benar mati
+    let beri;
+    const st = cv.captureStream(5);
+    navigator.mediaDevices.getUserMedia = () => new Promise((r) => (beri = () => r(st)));
+    liveOn();
+    await tunggu(30);
+    liveOff();
+    beri();
+    await tunggu(300);
+    if (st.getTracks().some((t) => t.readyState === "live") || liveState.active || liveState.starting) out.push("kamera tetap menyala setelah dimatikan saat memuat");
+    cur = "dash";
+    draw();
+    return out;
+  }).catch((e) => ["tes berhenti: " + e.message]);
+  r.forEach((m) => bad(where, m));
+}
+
 // ---- layar Super Admin (js/app-sa.js): tidak terunduh oleh admin klub, tampil benar untuk Super Admin ----
 where = "Super Admin";
 if (await page.evaluate(() => typeof billSt !== "undefined")) bad(where, "app-sa.js ikut dimuat di akun admin klub");
@@ -282,6 +372,76 @@ if (await page.evaluate(() => typeof billSt !== "undefined")) bad(where, "app-sa
     const t = (await sa.innerText("#app").catch(() => "")) || "", m = t.match(BROKEN);
     if (m) bad(where, `teks rusak "${m[0]}" ... ${t.slice(Math.max(0, m.index - 50), m.index + 50).replace(/\s+/g, " ")}`);
   }
+  // ---- alur Super Admin ----
+  where = "Super Admin: alur";
+  const klub = (id) => sa.evaluate((x) => __saClubs.find((c) => c.id === x) || null, id), jeda = (ms) => sa.waitForTimeout(ms);
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await sa.evaluate(async () => { await db.collection("clubs").doc("garuda").update({ plan: "Elite", expiresAt: "2099-01-01" }); cur = "sa"; draw(); });
+  await jeda(500);
+  const asal = await klub("garuda");
+  await sa.click('[data-a="extendClub"][data-id="garuda"][data-days="30"]').catch((e) => bad(where, e.message));
+  await jeda(900);
+  if ((await klub("garuda")).expiresAt !== "2099-01-31") bad(where, "tombol +1 Bln tidak memperpanjang");
+  // formulir klien: isian tetap ada saat logo dipilih / data baru tiba, ID & username yang sudah dipakai ditolak
+  await sa.click('[data-a="newClub"]');
+  for (const [k, v] of Object.entries({ sc_name: "Klub Uji", sc_id: "garuda", sc_user: "ujiuser", sc_pin: "rahasia88", sc_wa: "0812" })) await sa.fill("#" + k, v);
+  await sa.setInputFiles("#scLogoInp", { name: "l.png", mimeType: "image/png", buffer: PNG });
+  await jeda(500);
+  await sa.focus("#sc_wa");
+  if (!(await sa.evaluate(() => { drawKeep(); return document.activeElement.id === "sc_wa"; }).catch(() => false))) bad(where, "kursor hilang dari kolom yang sedang diketik");
+  await sa.evaluate(() => { document.activeElement.blur(); return __pullQ(); });
+  await jeda(400);
+  if ((await sa.inputValue("#sc_name")) !== "Klub Uji" || (await sa.inputValue("#sc_pin")) !== "rahasia88") bad(where, "isian formulir klien hilang saat logo dipilih / data dimuat ulang");
+  await sa.click('[data-a="saveClub"]');
+  await jeda(700);
+  if ((await klub("garuda")).name !== asal.name) bad(where, "dojang lama tertimpa oleh dojang baru dengan ID sama");
+  if (await sa.locator("#sc_id").count()) {
+    await sa.fill("#sc_id", "klub-uji");
+    await sa.fill("#sc_user", asal.adminUser || "garuda");
+    await sa.click('[data-a="saveClub"]');
+    await jeda(500);
+    if (await klub("klub-uji")) bad(where, "username admin yang sudah dipakai diterima");
+    await sa.fill("#sc_user", "ujiuser");
+    await sa.click('[data-a="saveClub"]');
+    await jeda(900);
+    if (!(await klub("klub-uji"))) bad(where, "dojang baru tidak tersimpan");
+    if (await sa.locator("#sc_name").count()) bad(where, "formulir tidak tertutup setelah tersimpan");
+    await sa.evaluate(() => db.collection("clubs").doc("klub-uji").delete());
+  }
+  // paket di luar daftar tidak berubah hanya karena data lain disimpan
+  await sa.evaluate(() => { cur = "sa"; draw(); });
+  await sa.click('[data-a="editClub"][data-id="garuda"]').catch((e) => bad(where, e.message));
+  await sa.click('[data-a="saveClub"]');
+  await jeda(900);
+  if ((await klub("garuda")).plan !== "Elite") bad(where, "paket klub berubah sendiri menjadi " + (await klub("garuda")).plan);
+  // pembayaran: isian tetap ada saat daftar dimuat ulang, klik ganda hanya sekali memperpanjang, server lambat tidak diunduh berulang
+  where = "Super Admin: pembayaran";
+  let nList = 0;
+  await sa.route("**/api/billing?list=1", async (r) => {
+    nList++;
+    try { const x = await r.fetch(); await new Promise((z) => setTimeout(z, 1200)); await r.fulfill({ response: x }); } catch (e) { /* halaman sudah ditutup */ }
+  });
+  await sa.evaluate(() => { billSt.at = 0; cur = "pay"; draw(); });
+  await sa.waitForSelector("#bl_wa");
+  await sa.fill("#bl_ra", "100000");
+  await sa.fill("#bl_rn", "tunai");
+  await sa.fill("#bl_an", "Budi");
+  await sa.evaluate(() => document.activeElement.blur());
+  await jeda(1900);
+  const isi = await sa.evaluate(() => ["bl_ra", "bl_rn", "bl_an"].map((i) => document.getElementById(i).value).join("|"));
+  if (isi !== "100000|tunai|Budi") bad(where, "isian hilang saat daftar tagihan dimuat ulang: " + isi);
+  await sa.selectOption("#bl_rc", "garuda");
+  await sa.evaluate(() => { for (let i = 0; i < 2; i++) document.querySelector('[data-bill="record"]').click(); });
+  await jeda(2600);
+  const habis = (await klub("garuda")).expiresAt;
+  if (habis !== "2099-02-28" && habis !== "2099-03-02") bad(where, "klik ganda Catat & perpanjang: aktif sampai " + habis);
+  if ((await sa.inputValue("#bl_ra")) !== "") bad(where, "isian catat pembayaran tidak dikosongkan setelah tersimpan");
+  nList = 0;
+  await sa.evaluate(() => { billSt.at = Date.now() - 5000; const t = Date.now; let geser = 0; Date.now = () => t() + geser; draw(); geser = 6000; draw(); draw(); });
+  await jeda(1000);
+  if (nList > 1) bad(where, `server lambat: daftar tagihan diunduh ${nList} kali bersamaan`);
+  await sa.unrouteAll({ behavior: "ignoreErrors" });
+  await sa.evaluate((x) => db.collection("clubs").doc("garuda").update(x), { plan: asal.plan, expiresAt: asal.expiresAt });
   await sa.close();
 }
 

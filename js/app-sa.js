@@ -1,6 +1,22 @@
 // Dojang HQ — layar khusus Super Admin: Kelola Dojang Klien, Update App, Pembayaran klien.
 // Dimuat oleh app-admin.js (loadSa) hanya saat Super Admin membuka salah satu layar ini, jadi admin klub dan pelatih
 // tidak ikut mengunduhnya. Berkas ini mengganti V.sa, V.upd, dan V.pay sementara dari app-admin.js dengan aslinya.
+let edClub = null, // klub yang sedang diisi di formulir ({isEdit}), atau null
+  pendingClubLogo = "",
+  cfDelClub = null;
+// Paket yang bisa dipilih = daftar di menu Pembayaran Klien. Paket klub yang sudah tidak ada di daftar tetap ditampilkan,
+// supaya menyimpan perubahan lain (mis. nomor WA) tidak diam-diam mengganti paketnya.
+function planOpts(now) {
+  const plans = (billSt.data && billSt.data.settings.plans) || [{ name: "Basic" }, { name: "Pro" }],
+    key = String(now || "").trim().toLowerCase(),
+    hit = plans.find((p) => p.name.toLowerCase() === key || p.id === key);
+  return (
+    (now && !hit ? `<option value="${esc(now)}" selected>${esc(now)}</option>` : "") +
+    plans
+      .map((p) => `<option value="${esc(p.name)}" ${p === hit ? "selected" : ""}>${esc(p.name)}${p.note ? " (" + esc(p.note) + ")" : ""}</option>`)
+      .join("")
+  );
+}
 V.sa = function () {
   if (__role !== "superadmin" || __club) return V.dash();
   const today = ymd();
@@ -9,9 +25,9 @@ V.sa = function () {
   ).length;
   const totStudents = __saClubs.reduce((a, c) => a + (__saCounts[c.id] || 0), 0);
   const f = edClub;
-  const prevLogo = pendingClubLogo || (f && f.logo) || "";
+  const prevLogo = pendingClubLogo;
   const formHtml = f
-    ? `<div class="sec" style="border-top:4px solid #F2B600"><h2>${f.isEdit ? T("Ubah Data Dojang Klien: ", "Edit Client Dojang: ") + esc(f.name) : T("Tambah Dojang Klien Baru", "Add New Client Dojang")}</h2><div class="f"><div><label>${T("Nama Dojang / Klub", "Dojang / Club Name")}</label><input id="sc_name" type="text" placeholder="Contoh: Garuda Taekwondo Club" value="${esc(f.name || "")}"></div><div><label>${T("ID Unik (Slug)", "Unique Slug ID")}</label><input id="sc_id" type="text" placeholder="garuda" value="${esc(f.id || "")}" ${f.isEdit ? "readonly" : ""}></div><div><label>${T("Username Login Admin", "Admin Login Username")}</label><input id="sc_user" type="text" placeholder="garuda" value="${esc(f.adminUser || "")}"></div><div><label>${T("PIN Login Admin", "Admin Login PIN")}</label><input id="sc_pin" type="text" autocomplete="off" placeholder="${f.isEdit ? T("Kosongkan jika PIN tidak diganti", "Leave blank to keep current PIN") : "123456"}" value=""></div><div><label>${T("Nama Kepala Pelatih", "Head Coach Name")}</label><input id="sc_hc" type="text" placeholder="Sabeum Budi" value="${esc(f.headCoach || "")}"></div><div><label>${T("WhatsApp Pemilik Dojang", "Owner WhatsApp")}</label><input id="sc_wa" type="tel" placeholder="0812..." value="${esc(f.ownerWa || "")}"></div><div><label>${T("Paket Langganan", "Subscription Plan")}</label><select id="sc_plan"><option value="Basic" ${(f.plan || "Basic") === "Basic" ? "selected" : ""}>Basic (Maks 60 murid)</option><option value="Pro" ${f.plan === "Pro" ? "selected" : ""}>Pro (Unlimited murid & multi-unit)</option></select></div><div><label>${T("Masa Aktif Sampai (Tanggal)", "Expires At (Date)")}</label><input id="sc_exp" type="date" value="${esc(f.expiresAt || addDays(today, 30))}"></div><div><label>${T("Status Akun", "Account Status")}</label><select id="sc_status"><option value="active" ${(f.status || "active") === "active" ? "selected" : ""}>Aktif</option><option value="suspended" ${f.status === "suspended" ? "selected" : ""}>Suspended (Nonaktif)</option></select></div></div><div style="margin-top:14px"><label>${T("Logo Dojang Klien (PNG / JPG - opsional)", "Client Dojang Logo (PNG / JPG - optional)")}</label><input id="scLogoInp" type="file" accept="image/*">${prevLogo ? `<div style="margin-top:8px;display:flex;align-items:center;gap:12px"><img src="${esc(prevLogo)}" style="width:58px;height:58px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px"><button type="button" class="btn ghost dn" style="padding:5px 10px;font-size:12px" data-a="clearClubLogo">${T("Hapus Logo", "Remove Logo")}</button></div>` : ""}</div><p style="margin-top:16px"><button class="btn" data-a="saveClub">💾 ${T("Simpan Dojang Klien", "Save Client Dojang")}</button> <button class="btn ghost" data-a="cancelClub">${T("Batal", "Cancel")}</button></p></div>`
+    ? `<div class="sec" style="border-top:4px solid #F2B600"><h2>${f.isEdit ? T("Ubah Data Dojang Klien: ", "Edit Client Dojang: ") + esc(f.name) : T("Tambah Dojang Klien Baru", "Add New Client Dojang")}</h2><div class="f"><div><label>${T("Nama Dojang / Klub", "Dojang / Club Name")}</label><input id="sc_name" type="text" placeholder="Contoh: Garuda Taekwondo Club" value="${esc(f.name || "")}"></div><div><label>${T("ID Unik (Slug)", "Unique Slug ID")}</label><input id="sc_id" type="text" placeholder="garuda" value="${esc(f.id || "")}" ${f.isEdit ? "readonly" : ""}></div><div><label>${T("Username Login Admin", "Admin Login Username")}</label><input id="sc_user" type="text" placeholder="garuda" value="${esc(f.adminUser || "")}"></div><div><label>${T("PIN Login Admin", "Admin Login PIN")}</label><input id="sc_pin" type="text" autocomplete="off" placeholder="${f.isEdit ? T("Kosongkan jika PIN tidak diganti", "Leave blank to keep current PIN") : "123456"}" value=""></div><div><label>${T("Nama Kepala Pelatih", "Head Coach Name")}</label><input id="sc_hc" type="text" placeholder="Sabeum Budi" value="${esc(f.headCoach || "")}"></div><div><label>${T("WhatsApp Pemilik Dojang", "Owner WhatsApp")}</label><input id="sc_wa" type="tel" placeholder="0812..." value="${esc(f.ownerWa || "")}"></div><div><label>${T("Paket Langganan", "Subscription Plan")}</label><select id="sc_plan">${planOpts(f.plan)}</select></div><div><label>${T("Masa Aktif Sampai (Tanggal)", "Expires At (Date)")}</label><input id="sc_exp" type="date" value="${esc(f.isEdit ? f.expiresAt || "" : addDays(today, 30))}"></div><div><label>${T("Status Akun", "Account Status")}</label><select id="sc_status"><option value="active" ${(f.status || "active") === "active" ? "selected" : ""}>Aktif</option><option value="suspended" ${f.status === "suspended" ? "selected" : ""}>Suspended (Nonaktif)</option></select></div></div><div style="margin-top:14px"><label>${T("Logo Dojang Klien (PNG / JPG - opsional)", "Client Dojang Logo (PNG / JPG - optional)")}</label><input id="scLogoInp" type="file" accept="image/*">${prevLogo ? `<div style="margin-top:8px;display:flex;align-items:center;gap:12px"><img src="${esc(prevLogo)}" style="width:58px;height:58px;border-radius:50%;object-fit:contain;border:1px solid var(--ln);background:#fff;padding:3px"><button type="button" class="btn ghost dn" style="padding:5px 10px;font-size:12px" data-a="clearClubLogo">${T("Hapus Logo", "Remove Logo")}</button></div>` : ""}</div><p style="margin-top:16px"><button class="btn" data-a="saveClub">💾 ${T("Simpan Dojang Klien", "Save Client Dojang")}</button> <button class="btn ghost" data-a="cancelClub">${T("Batal", "Cancel")}</button></p></div>`
     : "";
   const clubRows = __saClubs.length
     ? __saClubs
@@ -48,7 +64,7 @@ function healthLoad() {
     })
     .finally(() => {
       healthState.busy = false;
-      if (cur === "sa") draw();
+      if (cur === "sa") drawKeep();
     });
 }
 function healthHtml() {
@@ -64,15 +80,203 @@ function healthHtml() {
     .join("");
   return `<div class="sec" id="healthCard"><div class="top" style="margin:0 0 8px"><h2 style="margin:0">🩺 ${T("Kesehatan sistem", "System health")}${checks.length ? (bad ? ` <span class="pill warn">${bad} ${T("perlu diperbaiki", "need fixing")}</span>` : ` <span class="pill ok">${T("Siap", "Ready")}</span>`) : ""}</h2><button class="btn ghost" data-a="healthReload" ${healthState.busy ? "disabled" : ""}>${healthState.busy ? "⏳" : "↻"} ${T("Periksa lagi", "Check again")}</button></div>${healthState.err ? `<p style="color:var(--rd)">${esc(healthState.err)}</p>` : ""}${rows || (healthState.err ? "" : `<p class="mu">${T("Memeriksa...", "Checking...")}</p>`)}<p class="mu" style="margin:10px 0 0;font-size:13px">${T("Untuk pemantau uptime (mis. UptimeRobot), pantau alamat /api/health: balasan 200 berarti aplikasi & database jalan.", "For uptime monitors (e.g. UptimeRobot), watch /api/health: a 200 reply means the app & database are up.")}</p></div>`;
 }
+// Simpan ke data klub. Penolakan izin / batas (401, 402, 403, 429) sudah diberi tahu oleh __send; galat lain ditampilkan di sini.
+async function saSave(job) {
+  try {
+    await job();
+    return true;
+  } catch (e) {
+    if (!e.status) toast(T("Gagal menyimpan: ", "Failed to save: ") + (e.message || e));
+    return false;
+  }
+}
+const clubRef = (id) => db.collection("clubs").doc(id);
+const SA_ACT = {
+  healthReload: healthLoad,
+  newClub() {
+    edClub = { isEdit: false };
+    pendingClubLogo = "";
+    cfDelClub = null;
+    if (!billSt.data) billLoad();
+    draw();
+  },
+  editClub(b) {
+    const c = __saClubs.find((x) => x.id === b.dataset.id);
+    if (!c) return;
+    edClub = { ...c, isEdit: true };
+    pendingClubLogo = c.logo || "";
+    if (!billSt.data) billLoad();
+    draw();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  },
+  cancelClub() {
+    edClub = null;
+    pendingClubLogo = "";
+    draw();
+  },
+  clearClubLogo() {
+    pendingClubLogo = "";
+    drawKeep();
+  },
+  async saveClub(b) {
+    const v = (id) => (document.getElementById(id)?.value || "").trim(),
+      edit = edClub && edClub.isEdit,
+      nm = v("sc_name"),
+      cid = edit ? edClub.id : v("sc_id") || nm ? slug(v("sc_id") || nm) : "",
+      user = v("sc_user").toLowerCase() || cid,
+      pin = v("sc_pin");
+    if (!nm || !cid || (!pin && !edit))
+      return toast(T("Nama dojang, Slug ID, dan PIN wajib diisi", "Dojang name, Slug ID, and PIN are required"));
+    if (pin && pin.length < 6)
+      return toast(T("PIN admin minimal 6 karakter (disarankan 8+, campuran huruf dan angka)", "Admin PIN must be at least 6 characters (8+ with letters and numbers recommended)"));
+    // ID yang sudah dipakai tidak boleh ditimpa: nama, PIN, dan masa aktif klub lama akan hilang
+    if (!edit && __saClubs.some((c) => c.id === cid))
+      return toast(T("ID " + cid + " sudah dipakai dojang lain. Pakai ID lain.", "ID " + cid + " is already used by another dojang. Choose another."));
+    const dup = __saClubs.find((c) => c.id !== cid && String(c.adminUser || c.id).trim().toLowerCase() === user);
+    if (dup)
+      return toast(T("Username " + user + " sudah dipakai ", "Username " + user + " is already used by ") + (dup.name || dup.id));
+    const data = {
+      name: nm,
+      adminUser: user,
+      ...(pin ? { adminPin: pin } : {}),
+      headCoach: v("sc_hc") || "Kepala Pelatih",
+      ownerWa: v("sc_wa"),
+      plan: v("sc_plan") || "Basic",
+      expiresAt: v("sc_exp"),
+      status: v("sc_status") || "active",
+      logo: pendingClubLogo,
+      updatedAt: new Date().toISOString(),
+    };
+    b.disabled = true;
+    const ok = await saSave(() => (edit ? clubRef(cid).update(data) : clubRef(cid).set(data)));
+    if (!ok) return (b.disabled = false);
+    edClub = null;
+    pendingClubLogo = "";
+    draw();
+    toast(T("✓ Dojang klien tersimpan!", "✓ Client dojang saved!"));
+  },
+  async extendClub(b) {
+    const c = __saClubs.find((x) => x.id === b.dataset.id);
+    if (!c) return;
+    const days = +b.dataset.days || 30,
+      expiresAt = addDays(c.expiresAt && c.expiresAt > ymd() ? c.expiresAt : ymd(), days);
+    b.disabled = true;
+    // hanya masa aktif: klub yang ditangguhkan tetap ditangguhkan, sama seperti saat pembayaran dikonfirmasi
+    if (await saSave(() => clubRef(c.id).update({ expiresAt })))
+      toast(T("✓ Aktif sampai ", "✓ Active until ") + expiresAt + (c.status === "suspended" ? billSuspNote({ suspended: true }) : ""));
+    b.disabled = false;
+  },
+  async delClub(b) {
+    const id = b.dataset.id;
+    if (cfDelClub !== id) {
+      cfDelClub = id;
+      return drawKeep();
+    }
+    cfDelClub = null;
+    if (edClub && edClub.id === id) edClub = null;
+    if (await saSave(() => clubRef(id).delete())) toast(T("Dojang klien dihapus", "Client dojang deleted"));
+    drawKeep();
+  },
+  async ghRun() {
+    const tok = document.getElementById("ghTok").value.trim(),
+      raw = document.getElementById("ghPkg").value.trim(),
+      title = document.getElementById("ghTitle").value.trim() || "Update Dojang HQ SaaS (" + ymd() + ")",
+      resBox = document.getElementById("ghRes");
+    if (!tok || !raw)
+      return toast(T("Isi Token GitHub & kode HTML update dulu", "Enter GitHub Token & update HTML code first"));
+    const clean = raw
+      .replace(new RegExp("^" + BT3 + "[a-zA-Z0-9_-]*\\s*\\n?", "i"), "")
+      .replace(new RegExp("\\n?\\s*" + BT3 + "$"), "")
+      .trim();
+    if (!/^<(!doctype\s+html|html[\s>])/i.test(clean))
+      return toast(T("Kode harus berupa HTML lengkap (diawali <!DOCTYPE html>)", "The code must be full HTML (starting with <!DOCTYPE html>)"));
+    // cegah salinan lama menimpa versi yang sedang jalan
+    const vNew = +((clean.match(/id="appVer"[^>]*>v(\d+)</) || [])[1] || 0),
+      vCur = +((document.getElementById("appVer")?.textContent || "").replace(/\D/g, "") || 0);
+    if (
+      vCur &&
+      vNew < vCur &&
+      !confirm(
+        T(
+          "Kode yang ditempel " + (vNew ? "versi v" + vNew : "tidak punya nomor versi") + ", lebih lama dari versi yang sedang jalan (v" + vCur + "). Perubahan terbaru bisa hilang. Tetap kirim sebagai PR?",
+          "The pasted code is " + (vNew ? "version v" + vNew : "unversioned") + ", older than the running version (v" + vCur + "). Recent changes may be lost. Send as a PR anyway?",
+        ),
+      )
+    )
+      return;
+    resBox.innerHTML = `<span class="pill">${T("Membuat Pull Request di GitHub...", "Creating a Pull Request on GitHub...")}</span>`;
+    try {
+      const r = await fetch("/api/deploy", {
+        method: "POST",
+        headers: __hdr({ "content-type": "application/json" }),
+        body: JSON.stringify({ token: tok, title, files: [{ path: "index.html", content: clean }] }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+      resBox.innerHTML = `<div class="note">✓ ${T("Pull Request dibuat. Periksa perubahannya di GitHub, lalu merge supaya semua klien mendapat update.", "Pull Request created. Review it on GitHub, then merge so all clients get the update.")}${d.prUrl ? ` <a href="${esc(d.prUrl)}" target="_blank" rel="noopener">${T("Buka PR", "Open PR")} ↗</a>` : ""}</div>`;
+      toast(T("✓ Pull Request dibuat", "✓ Pull Request created"));
+    } catch (err) {
+      resBox.innerHTML = `<span class="pill warn">Error: ${esc(err.message)}</span>`;
+    }
+  },
+};
 document.addEventListener(
   "click",
   (e) => {
-    if (!(e.target.closest && e.target.closest('[data-a="healthReload"]'))) return;
+    const b = e.target.closest && e.target.closest("[data-a]"),
+      fn = b && Object.hasOwn(SA_ACT, b.dataset.a) && SA_ACT[b.dataset.a];
+    if (!fn || __role !== "superadmin" || __club) return;
     e.stopImmediatePropagation();
-    healthLoad();
+    fn(b);
   },
   true,
 );
+// Baca file gambar, kecilkan sampai sisi terpanjang max px, lalu kirim kanvasnya ke done
+function readImage(file, max, done, bg) {
+  const fr = new FileReader(),
+    im = new Image(),
+    bad = () => toast(T("Gambar tidak bisa dibaca", "Cannot read image"));
+  im.onerror = fr.onerror = bad;
+  im.onload = () => {
+    const k = Math.min(1, max / Math.max(im.width, im.height)),
+      cv = document.createElement("canvas"),
+      cx = cv.getContext("2d");
+    cv.width = Math.max(1, Math.round(im.width * k));
+    cv.height = Math.max(1, Math.round(im.height * k));
+    if (bg) {
+      cx.fillStyle = bg;
+      cx.fillRect(0, 0, cv.width, cv.height);
+    }
+    cx.drawImage(im, 0, 0, cv.width, cv.height);
+    done(cv);
+  };
+  fr.onload = () => (im.src = fr.result);
+  fr.readAsDataURL(file);
+}
+document.addEventListener("change", (e) => {
+  const t = e.target,
+    f = t && t.files && t.files[0];
+  if (!f) return;
+  if (t.id === "scLogoInp")
+    readImage(f, 240, (cv) => {
+      pendingClubLogo = cv.toDataURL("image/png");
+      drawKeep();
+    });
+  else if (t.id === "bl_qris")
+    readImage(
+      f,
+      700,
+      (cv) => {
+        let u = cv.toDataURL("image/png");
+        if (u.length > 580000) u = cv.toDataURL("image/jpeg", 0.9);
+        if (u.length > 580000) return toast(T("Gambar terlalu besar", "Image too large"));
+        billCollect();
+        billSt.draft.qrisImage = u;
+        draw();
+      },
+      "#fff",
+    );
+});
 V.upd = function () {
   if (__role !== "superadmin" || __club) return V.dash();
   return `${langBarHtml()}<div class="top"><div><h1>🚀 ${T("Update Aplikasi SaaS (Terpusat)", "Centralized SaaS App Update")}</h1><span class="mu">${T("Sekali update ke main, seluruh dojang klien otomatis mendapat versi terbaru.", "Once updated to main, all client dojangs automatically receive the latest version.")}</span></div></div><div class="sec"><div class="f" style="margin-bottom:10px"><div><label>GitHub Personal Access Token</label><input id="ghTok" type="password" placeholder="github_pat_..." value="" autocomplete="off"><span class="mu" style="font-size:12px">${T("Token tidak disimpan di perangkat. Pakai token khusus repo ini dengan masa berlaku pendek.", "The token is not stored on this device. Use a token limited to this repo with a short expiry.")}</span></div><div><label>${T("Judul Commit (opsional)", "Commit Title (optional)")}</label><input id="ghTitle" type="text"></div></div><label>${T("Tempel Kode HTML Update", "Paste Update HTML Code")}</label><textarea id="ghPkg" rows="8" placeholder="<!DOCTYPE html>..."></textarea><div id="ghRes" style="margin-top:10px"></div><p style="margin-top:12px"><button class="btn" data-a="ghRun" data-mode="pr">🔀 ${T("Kirim sebagai Pull Request (cek dulu sebelum merge)", "Send as Pull Request (review before merging)")}</button></p><p class="mu" style="margin:6px 0 0;font-size:12.5px">${T("Update tidak lagi langsung menimpa main: kode yang ditempel bisa berasal dari salinan lama dan menghapus perubahan terbaru. Periksa PR-nya di GitHub, lalu merge.", "Updates no longer overwrite main directly: pasted code may come from an older copy and erase recent changes. Review the PR on GitHub, then merge.")}</p></div>`;
@@ -94,6 +298,8 @@ let billSt = {
   err: "",
 };
 async function billLoad() {
+  if (billSt.loading) return;
+  billSt.loading = true;
   try {
     const r = await fetch("/api/billing?list=1", { cache: "no-store", headers: __hdr() });
     const d = await r.json().catch(() => ({}));
@@ -104,7 +310,10 @@ async function billLoad() {
   } catch (e) {
     billSt.err = e.message;
   }
-  if (cur === "pay") draw();
+  billSt.loading = false;
+  billSt.at = Date.now();
+  if (cur === "pay") billCollect(); // isian yang belum disimpan tidak hilang saat daftar tagihan dimuat ulang
+  if (cur === "pay" || (cur === "sa" && edClub)) drawKeep();
 }
 async function billPost(b) {
   const r = await fetch("/api/billing", {
@@ -139,13 +348,21 @@ function billCollect() {
     holder: document.getElementById("bl_an").value,
   };
   D.contactWa = document.getElementById("bl_wa").value;
+  billSt.rec = {
+    club: document.getElementById("bl_rc").value,
+    months: document.getElementById("bl_rm").value,
+    amount: document.getElementById("bl_ra").value,
+    note: document.getElementById("bl_rn").value,
+  };
 }
+// klub yang ditangguhkan tetap ditangguhkan setelah bayar: Super Admin mengaktifkannya sendiri di daftar klien
+const billSuspNote = (r) =>
+  r && r.suspended
+    ? T(". Klub masih DITANGGUHKAN: aktifkan di menu Kelola Dojang Klien bila sudah boleh dipakai.", ". Club is still SUSPENDED: re-enable it under Clients if it may be used again.")
+    : "";
 V.pay = function () {
   if (__role !== "superadmin" || __club) return V.dash();
-  if (!billSt.at || Date.now() - billSt.at > 4000) {
-    billSt.at = Date.now();
-    billLoad();
-  }
+  if (Date.now() - (billSt.at || 0) > 4000) billLoad();
   const d = billSt.data,
     D = billSt.draft;
   if (!d || !D)
@@ -164,7 +381,7 @@ V.pay = function () {
     d.invoices
       .map(
         (i) =>
-          `<div class="row" style="flex-wrap:wrap;gap:10px;align-items:center"><div style="flex:1 1 240px"><b>${esc(cname(i.clubId))}</b> ${stPill(i.status)} ${i.claimed && i.status === "pending" ? `<span class="pill warn">${T("Klien bilang sudah transfer", "Client says paid")}</span>` : ""}<br><span class="mu" style="font-size:13px">${esc(i.planName || i.plan || "")} · ${esc(i.months)} ${T("bln", "mo")} · <b>${rp(i.total || i.amount)}</b> · ${i.recorded ? T("Dicatat", "Recorded") : T("Transfer manual", "Manual")} · ${esc(new Date((i.createdAt || 0) + 7 * 3600e3).toISOString().slice(0, 16).replace("T", " "))}${i.payer ? " · " + esc(i.payer) : ""}${i.claimNote ? " · “" + esc(i.claimNote) + "”" : ""}</span></div>${i.status === "pending" && i.method === "manual" ? `<div style="display:flex;gap:6px"><button class="btn" style="padding:7px 12px;font-size:13px" data-bill="confirm" data-id="${esc(i.id)}">${billSt.cf === "c:" + i.id ? T("Yakin sudah masuk?", "Sure it arrived?") : "✅ " + T("Konfirmasi", "Confirm")}</button><button class="btn ghost dn" style="padding:7px 12px;font-size:13px" data-bill="reject" data-id="${esc(i.id)}">${T("Tolak", "Reject")}</button></div>` : ""}</div>`,
+          `<div class="row" style="flex-wrap:wrap;gap:10px;align-items:center"><div style="flex:1 1 240px"><b>${esc(cname(i.clubId))}</b> ${stPill(i.status)} ${i.claimed && i.status === "pending" ? `<span class="pill warn">${T("Klien bilang sudah transfer", "Client says paid")}</span>` : ""}<br><span class="mu" style="font-size:13px">${esc(i.planName || i.plan || "")} · ${esc(i.months)} ${T("bln", "mo")} · <b>${rp(i.total || i.amount)}</b> · ${i.recorded ? T("Dicatat", "Recorded") : T("Transfer manual", "Manual")} · ${esc(new Date((i.createdAt || 0) + 7 * 3600e3).toISOString().slice(0, 16).replace("T", " "))}${i.payer ? " · " + esc(i.payer) : ""}${i.claimNote ? " · “" + esc(i.claimNote) + "”" : ""}</span></div>${i.status === "pending" && i.method === "manual" ? `<div style="display:flex;gap:6px"><button class="btn" style="padding:7px 12px;font-size:13px" data-bill="confirm" data-id="${esc(i.id)}">${billSt.cf === "c:" + i.id ? T("Yakin sudah masuk?", "Sure it arrived?") : "✅ " + T("Konfirmasi", "Confirm")}</button><button class="btn ghost dn" style="padding:7px 12px;font-size:13px" data-bill="reject" data-id="${esc(i.id)}">${billSt.cf === "r:" + i.id ? T("Yakin tolak?", "Sure, reject?") : T("Tolak", "Reject")}</button></div>` : ""}</div>`,
       )
       .join("") || `<p class="mu">${T("Belum ada tagihan.", "No invoices yet.")}</p>`;
   const planRows = D.plans
@@ -184,119 +401,65 @@ V.pay = function () {
     <div style="margin-top:10px"><label>${T("Gambar QRIS (opsional)", "QRIS image (optional)")}</label><input type="file" id="bl_qris" accept="image/png,image/jpeg,image/webp">${D.qrisImage ? `<div style="margin-top:8px"><img src="${esc(safeImg(D.qrisImage))}" alt="QRIS" style="max-width:160px;border:1px solid var(--ln);border-radius:8px;background:#fff"> <button class="btn ghost dn" data-bill="delqris">${T("Hapus", "Remove")}</button></div>` : ""}</div></div>
   <div class="sec"><button class="btn" data-bill="save" ${billSt.busy ? "disabled" : ""}>💾 ${T("Simpan pengaturan pembayaran", "Save payment settings")}</button></div>
   <div class="sec"><h2>🧾 ${T("Tagihan", "Invoices")} ${pending ? `<span class="pill warn">${pending} ${T("perlu dicek", "to review")}</span>` : ""}</h2>${inv}</div>
-  <div class="sec"><h2>✍️ ${T("Catat pembayaran di luar sistem", "Record an offline payment")}</h2><div class="f"><div><label>${T("Dojang", "Dojang")}</label><select id="bl_rc"><option value="">—</option>${__saClubs.map((c) => `<option value="${esc(c.id)}" ${billSt.rec.club === c.id ? "selected" : ""}>${esc(c.name || c.id)}</option>`).join("")}</select></div><div><label>${T("Perpanjang (bulan)", "Extend (months)")}</label><input id="bl_rm" type="number" min="1" max="36" value="${billSt.rec.months}"></div><div><label>${T("Nominal diterima (Rp)", "Amount received (Rp)")}</label><input id="bl_ra" type="number" min="0" step="1000" value="${esc(billSt.rec.amount)}"></div><div><label>${T("Catatan", "Note")}</label><input id="bl_rn" type="text" placeholder="tunai" value="${esc(billSt.rec.note)}"></div></div><div style="margin-top:10px"><button class="btn" data-bill="record">${T("Catat & perpanjang", "Record & extend")}</button></div></div>`;
+  <div class="sec"><h2>✍️ ${T("Catat pembayaran di luar sistem", "Record an offline payment")}</h2><div class="f"><div><label>${T("Dojang", "Dojang")}</label><select id="bl_rc"><option value="">—</option>${__saClubs.map((c) => `<option value="${esc(c.id)}" ${billSt.rec.club === c.id ? "selected" : ""}>${esc(c.name || c.id)}</option>`).join("")}</select></div><div><label>${T("Perpanjang (bulan)", "Extend (months)")}</label><input id="bl_rm" type="number" min="1" max="36" value="${esc(billSt.rec.months)}"></div><div><label>${T("Nominal diterima (Rp)", "Amount received (Rp)")}</label><input id="bl_ra" type="number" min="0" step="1000" value="${esc(billSt.rec.amount)}"></div><div><label>${T("Catatan", "Note")}</label><input id="bl_rn" type="text" placeholder="tunai" value="${esc(billSt.rec.note)}"></div></div><div style="margin-top:10px"><button class="btn" data-bill="record" ${billSt.busy ? "disabled" : ""}>${T("Catat & perpanjang", "Record & extend")}</button></div></div>`;
 };
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-bill]");
   if (!b || __role !== "superadmin") return;
-  const a = b.dataset.bill;
+  const a = b.dataset.bill,
+    id = b.dataset.id;
+  if (a === "copy") {
+    try {
+      await navigator.clipboard.writeText(b.dataset.t);
+      toast(T("Disalin", "Copied"));
+    } catch (x) {
+      toast(b.dataset.t);
+    }
+    return;
+  }
+  // satu aksi pada satu waktu: klik ganda di "Catat & perpanjang" dulu memperpanjang klub dua kali
+  if (billSt.busy) return;
+  billCollect();
+  const D = billSt.draft;
+  if (a === "addplan" || a === "delplan" || a === "delqris") {
+    if (a === "addplan") D.plans.push({ id: "", name: "", price: 0, note: "", maxStudents: 0, maxUnits: 0, ai: false });
+    else if (a === "delplan") D.plans.splice(+b.dataset.i, 1);
+    else D.qrisImage = "";
+    return draw();
+  }
+  if (a === "confirm" || a === "reject") {
+    const k = (a === "confirm" ? "c:" : "r:") + id;
+    if (billSt.cf !== k) {
+      billSt.cf = k;
+      return draw();
+    }
+    billSt.cf = "";
+  }
+  if (a === "record" && !billSt.rec.club) return toast(T("Pilih dojang dulu", "Pick a dojang first"));
+  billSt.busy = true;
+  draw();
   try {
-    if (a === "copy") {
-      try {
-        await navigator.clipboard.writeText(b.dataset.t);
-        toast(T("Disalin", "Copied"));
-      } catch (x) {
-        toast(b.dataset.t);
-      }
-      return;
-    }
-    billCollect();
-    const D = billSt.draft;
-    if (a === "addplan") {
-      D.plans.push({ id: "", name: "", price: 0, note: "", maxStudents: 0, maxUnits: 0, ai: false });
-      return draw();
-    }
-    if (a === "delplan") {
-      D.plans.splice(+b.dataset.i, 1);
-      return draw();
-    }
-    if (a === "delqris") {
-      D.qrisImage = "";
-      return draw();
-    }
     if (a === "save") {
-      billSt.busy = true;
-      draw();
-      try {
-        const r = await billPost({ action: "settings", settings: D });
-        billSt.draft = JSON.parse(JSON.stringify(r.settings));
-        toast(T("✓ Pengaturan pembayaran tersimpan", "✓ Payment settings saved"));
-      } finally {
-        billSt.busy = false;
-      }
-      await billLoad();
-      return;
-    }
-    // klub yang ditangguhkan tetap ditangguhkan setelah bayar: Super Admin mengaktifkannya sendiri di daftar klien
-    const billSuspNote = (r) =>
-      r && r.suspended
-        ? T(". Klub masih DITANGGUHKAN: aktifkan di menu Kelola Dojang Klien bila sudah boleh dipakai.", ". Club is still SUSPENDED: re-enable it under Clients if it may be used again.")
-        : "";
-    if (a === "confirm") {
-      if (billSt.cf !== "c:" + b.dataset.id) {
-        billSt.cf = "c:" + b.dataset.id;
-        return draw();
-      }
-      billSt.cf = "";
-      const r = await billPost({ action: "confirm", invoice: b.dataset.id });
+      const r = await billPost({ action: "settings", settings: D });
+      billSt.draft = JSON.parse(JSON.stringify(r.settings));
+      toast(T("✓ Pengaturan pembayaran tersimpan", "✓ Payment settings saved"));
+    } else if (a === "confirm") {
+      const r = await billPost({ action: "confirm", invoice: id });
       toast(T("✓ Lunas. Aktif sampai ", "✓ Paid. Active until ") + (r.expiresAt || "") + billSuspNote(r));
-      await billLoad();
-      try {
-        await __pullQ();
-      } catch (x) {}
-      return;
-    }
-    if (a === "reject") {
-      await billPost({ action: "reject", invoice: b.dataset.id });
+    } else if (a === "reject") {
+      await billPost({ action: "reject", invoice: id });
       toast(T("Tagihan ditolak", "Invoice rejected"));
-      await billLoad();
-      return;
-    }
-    if (a === "record") {
-      const club = document.getElementById("bl_rc").value,
-        months = +document.getElementById("bl_rm").value,
-        amount = document.getElementById("bl_ra").value,
-        note = document.getElementById("bl_rn").value;
-      billSt.rec = { club, months, amount, note };
-      if (!club) return toast(T("Pilih dojang dulu", "Pick a dojang first"));
-      const r = await billPost({ action: "record", club, months, amount, note });
+    } else if (a === "record") {
+      const { club, months, amount, note } = billSt.rec;
+      const r = await billPost({ action: "record", club, months: +months, amount, note });
       billSt.rec = { club: "", months: 1, amount: "", note: "" };
       toast(T("✓ Tercatat. Aktif sampai ", "✓ Recorded. Active until ") + (r.expiresAt || "") + billSuspNote(r));
-      await billLoad();
-      try {
-        await __pullQ();
-      } catch (x) {}
-      return;
     }
   } catch (err) {
-    billSt.busy = false;
     toast((err && err.message) || String(err));
   }
-});
-document.addEventListener("change", (e) => {
-  if (!e.target || e.target.id !== "bl_qris" || !e.target.files || !e.target.files[0]) return;
-  billCollect();
-  const f = e.target.files[0],
-    fr = new FileReader();
-  fr.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      const m = 700,
-        k = Math.min(1, m / Math.max(img.width, img.height)),
-        cv = document.createElement("canvas");
-      cv.width = Math.round(img.width * k);
-      cv.height = Math.round(img.height * k);
-      const cx = cv.getContext("2d");
-      cx.fillStyle = "#fff";
-      cx.fillRect(0, 0, cv.width, cv.height);
-      cx.drawImage(img, 0, 0, cv.width, cv.height);
-      let u = cv.toDataURL("image/png");
-      if (u.length > 580000) u = cv.toDataURL("image/jpeg", 0.9);
-      if (u.length > 580000) return toast(T("Gambar terlalu besar", "Image too large"));
-      billSt.draft.qrisImage = u;
-      draw();
-    };
-    img.src = fr.result;
-  };
-  fr.readAsDataURL(f);
+  billSt.busy = false;
+  if (cur === "pay") draw();
+  await billLoad();
+  if (a === "confirm" || a === "record") __pullQ().catch(() => {}); // masa aktif baru ikut tampil di daftar klien
 });

@@ -77,6 +77,14 @@ export function cleanEvalDoc(user, id, d, scope) {
   return { clean: { clubId: user.clubId, date: m[1], coach: user.name, updatedAt: clip(d.updatedAt, 20), ev } };
 }
 
+// Simpan lembar penilaian pelatih (dipakai juga oleh coach.js). Pelatih yang dibatasi unitnya tidak menerima nilai murid unit lain,
+// jadi kirimannya tidak memuat itu: nilai yang sudah tersimpan untuk murid di luar unitnya dipertahankan.
+export async function saveEvalDoc(env, clubId, id, clean, scope) {
+  const old = scope && (await getDoc(env, clubId, "evaluations", id));
+  const keep = Object.entries((old && old.data && old.data.ev) || {}).filter(([sid]) => !scope.ids.has(sid));
+  return putDoc(env, clubId, "evaluations", id, { ...clean, ev: { ...Object.fromEntries(keep), ...clean.ev } });
+}
+
 // Absensi Latihan TC: id "<program>__<tanggal>", hanya untuk peserta program itu (dan dalam unit akun bila dibatasi)
 async function cleanTcAbsen(env, user, id, d, scope) {
   if (!permOf(user).absen) return { error: "Akun ini belum diberi izin mengisi absensi.", status: 403 };
@@ -442,7 +450,9 @@ export async function onRequestPost({ request, env }) {
     for (const k of Object.keys(bag)) if (!known.has(k)) delete bag[k];
     if (!Object.keys(bag).length && Object.keys(body.data[isEv ? "ev" : "ids"] || {}).length) return J({ error: "Murid tidak ditemukan di dojang ini." }, 403);
 
-    if (isEv) await putDoc(env, user.clubId, body.coll, id, r.clean);
+    if (isEv) {
+      if (!(await saveEvalDoc(env, user.clubId, id, r.clean, scope))) return J({ error: "forbidden" }, 403);
+    }
     else {
       const { clubId: _c, ids, ...top } = r.clean;
       if (!(await mergeIds(env, user.clubId, body.coll, id, top, ids))) return J({ error: "forbidden" }, 403);
