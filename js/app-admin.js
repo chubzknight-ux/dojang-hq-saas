@@ -6112,7 +6112,8 @@ function loadPart(src) {
       document.head.appendChild(s);
     }));
 }
-const loadVideo = () => loadPart("/js/app-video.js?v=372f271e");
+// poomsae-wt.js (penilaian per gerakan) dipakai oleh app-video.js, jadi dimuat lebih dulu
+const loadVideo = () => loadPart("/js/poomsae-wt.js?v=470d5a7b").then(() => loadPart("/js/app-video.js?v=3d0372d5"));
 const loadSa = () => loadPart("/js/app-sa.js?v=5ed6f6c8");
 const partErr = {};
 // Tampilan sementara sampai bagian aplikasi selesai dimuat; bagian itu lalu mengganti V[view] dengan aslinya.
