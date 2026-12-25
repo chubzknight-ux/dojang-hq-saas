@@ -262,6 +262,8 @@ function poseZoom(lm, v, zs, vw) {
     const Lc = o && o.landmarks && o.landmarks[0];
     if (!Lc || !plausible(Lc, ZOOM.px, ZOOM.px, { view: vw })) return null;
     const Lf = zoomMap(Lc, r, VW, VH);
+    const wl = o.worldLandmarks && o.worldLandmarks[0];
+    Lf.W = wl ? wl.map((q, i) => [q.x, q.y, q.z, Lc[i].visibility]) : null; // kerangka 3D, lihat poseWorld
     return zoomSrcBody(Lf, VH) < ZOOM.minSrc ? null : { L: Lf, roi: zoomRoi(Lf, VW, VH) };
   };
   if (zs.roi) {
@@ -290,12 +292,18 @@ function poseZoom(lm, v, zs, vw) {
   }
   return null;
 }
-// Satu frame: hasil model biasa r, atau (bila tidak lolos) hasil zoom. Mengembalikan {L, ok}; mencatat ke dg (diagnosis).
+// Kerangka 3D (meter, berpusat di pinggul) untuk penilaian per gerakan: 33 x [x, y, z, visibility]
+const poseWorld = (r) => {
+  const w = r && r.worldLandmarks && r.worldLandmarks[0],
+    l = r && r.landmarks && r.landmarks[0];
+  return w && l ? w.map((q, i) => [q.x, q.y, q.z, l[i].visibility]) : null;
+};
+// Satu frame: hasil model biasa r, atau (bila tidak lolos) hasil zoom. Mengembalikan {L, W, ok}; mencatat ke dg (diagnosis).
 function poseReadFrame(r, w, h, vw, lm, v, zs, dg) {
   let L = r && r.landmarks && r.landmarks[0];
   if (L && plausible(L, w, h, { view: vw })) {
     poseDiagAdd(dg, [L], w, h, { view: vw });
-    return { L, ok: true };
+    return { L, W: poseWorld(r), ok: true };
   }
   const Z = poseZoom(lm, v, zs, vw);
   if (!Z) {
@@ -305,7 +313,7 @@ function poseReadFrame(r, w, h, vw, lm, v, zs, dg) {
   dg.n++;
   dg.ok++;
   dg.zoom = (dg.zoom || 0) + 1;
-  return { L: Z, ok: true };
+  return { L: Z, W: Z.W || null, ok: true };
 }
 // ---- Penyetelan otomatis dari log teknis ----
 // Ambang bawaan + batas aman penyetelan [min, maks, langkah]. Batas sama dengan BOUNDS di functions/api/techlog.js.
@@ -1084,12 +1092,12 @@ async function poseReader(progress, numPoses) {
 }
 // Baca pose satu orang di sepanjang video. pad = bagian awal & akhir yang dilewati (0..1).
 // Hasil: fr [{t,p}] yang sudah dikonfirmasi, dur, dg (diagnosis), who (foto orang yang dianalisa), tlog + enc (log teknis).
-async function poseReadOne(file, pad, label, progress) {
+async function poseReadOne(file, pad, label, progress, nOf) {
   const R = await poseReader(progress, 1),
     o = await anaOpen(file);
   try {
     const { v, dur, w, h, cv } = o,
-      n = poseN(dur),
+      n = (nOf || poseN)(dur),
       span = 1 - 2 * pad,
       vw = window.__anaView || "auto",
       dg = poseDiag(),
@@ -1101,13 +1109,14 @@ async function poseReadOne(file, pad, label, progress) {
       await o.grab(t);
       const r = await R.detect(cv);
       // frame biasa gagal (orang jauh / kecil): poseReadFrame mencari dengan zoom di resolusi asli
-      const { L, ok } = poseReadFrame(r, w, h, vw, R.lm, v, zs, dg);
+      const { L, W, ok } = poseReadFrame(r, w, h, vw, R.lm, v, zs, dg);
       enc.push(poseEnc(L));
-      fr.push({ t, p: ok ? L.map((q) => ({ x: q.x * w, y: q.y * h, v: q.visibility })) : null });
+      fr.push({ t, w: ok ? W : null, p: ok ? L.map((q) => ({ x: q.x * w, y: q.y * h, v: q.visibility })) : null });
       if (i % 5 === 0) progress(label + Math.round((i / n) * 100) + "%");
     }
     // subjek baru sah setelah 8 frame berturut-turut lolos plausible(); frame sebelum itu tidak dipakai
     const frc = poseConfirmSeq(fr, true);
+    frc.forEach((f, i) => (f.w = f.p ? fr[i].w : null));
     return {
       fr: frc,
       dur,
@@ -1977,7 +1986,7 @@ PARAMETER TAMBAHAN (OPSIONAL DI JSON):
 
 ATURAN GUARDRAIL:
 1. Null-Safe (Anti-Halusinasi): Jika ada parameter yang bernilai null atau tidak tercantum di JSON, ABAIKAN parameter tersebut. Jangan mengarang angka atau memberi potongan poin.
-2. Potongan resmi hanya berasal dari entri log bertingkat "major" atau "minor" yang potongannya bukan 0 (Kihap dan berhenti sementara). Entri bertingkat "observasi" (potongan 0) adalah catatan biomekanik perkiraan: WT tidak menetapkan angka sudut atau jarak, jadi jangan beri potongan dan jangan sebut itu kesalahan resmi; jadikan saran perbaikan. Kesalahan kuda-kuda dan gerakan tangan menurut pedoman resmi tidak bisa dinilai dari data ini karena nama dan urutan gerakan tidak tersedia.
+2. Potongan hanya berasal dari entri log yang potongannya bukan 0. Jika urutan_gerakan "dicocokkan otomatis", entri "minor" untuk kuda-kuda, beban, postur, tangan, dan tendangan adalah hasil pencocokan tiap gerakan dengan pedoman penilaian WT: pakai potongannya apa adanya dan sebut sebagai estimasi AI, bukan keputusan wasit. Jika urutan_gerakan "tidak diverifikasi", kesalahan kuda-kuda dan gerakan tangan tidak bisa dinilai dari data ini. Entri bertingkat "observasi" (potongan 0) adalah catatan biomekanik perkiraan: jangan beri potongan dan jangan sebut kesalahan resmi; jadikan saran perbaikan.
 3. Durasi: jangan memberi potongan karena durasi klip. Angka 5-8 detik pada tabel referee hanya untuk gerakan lambat tertentu per gerakan, bukan seluruh klip.
 4. Penilaian Gaze & Kihap: gunakan head_yaw_aligned dan kihap_detected (jika tersedia) sebagai dasar utama menilai Expression of Energy (0.00 - 2.00).
 5. Jangkar angka Presentation (kalibrasi pelatih, bukan aturan WT; wajib dipatuhi agar skor realistis):
@@ -1993,7 +2002,7 @@ const pmDrills = {
     t: "Quadriceps, glute, pinggul",
     s: [
       "Ambil kuda-kuda target, turunkan pinggul sampai lutut depan ±110–125°.",
-      "Tahan 20–30 detik, berat badan 60/40 (depan/belakang), punggung tegak.",
+      "Tahan 20–30 detik, punggung tegak. Beban depan/belakang: Ap Kubi 70/30, Dwit Kubi 30/70.",
       "Ganti sisi, ulangi dengan cermin atau rekam video untuk cek sudut lutut.",
     ],
     r: "3 set × 20–30 detik per sisi",
@@ -2017,6 +2026,36 @@ const pmDrills = {
       "Latih transisi jurus dalam 3 hitungan, berhenti 1 detik di setiap kuda-kuda.",
     ],
     r: "3 set × 8 pengulangan per sisi",
+  },
+  weight: {
+    n: "Pindah Beban di Tempat",
+    t: "Glute, quadriceps, kontrol pinggul",
+    s: [
+      "Ambil kuda-kuda target di samping cermin, lalu berhenti 3 detik.",
+      "Cek beban: Ap Seogi 50/50, Ap Kubi 70/30, Dwit Kubi 30/70, Beom Seogi 10/90 (depan/belakang).",
+      "Di Beom Seogi dan Dwit Kubi, coba angkat kaki depan tanpa menggeser badan. Kalau badan ikut bergerak, beban masih terlalu ke depan.",
+    ],
+    r: "3 set × 8 kali per sisi",
+  },
+  hand: {
+    n: "Titik Akhir Tangan + Tarik ke Pinggang",
+    t: "Bahu, punggung atas, siku",
+    s: [
+      "Lakukan teknik pelan di depan cermin, berhenti di titik akhir.",
+      "Cek sasaran: momtong di ulu hati, eolgul di atas dahi, arae di atas paha. Kepalan satunya menempel di pinggang.",
+      "Ulangi cepat 10 kali tanpa mengubah titik akhir.",
+    ],
+    r: "3 set × 10 kali per sisi",
+  },
+  kick: {
+    n: "Angkat Lutut, Tahan, Tendang",
+    t: "Hip flexor, hamstring, core",
+    s: [
+      "Angkat lutut setinggi mungkin sambil pegangan dinding, tahan 3 detik.",
+      "Luruskan kaki di atas garis sabuk, tahan 2 detik, lalu tekuk lagi sebelum turun.",
+      "Lepas pegangan dan ulangi dengan kecepatan jurus.",
+    ],
+    r: "3 set × 8 kali per kaki",
   },
   asym: {
     n: "Cermin Simetri Lutut",
@@ -2182,6 +2221,7 @@ async function pmExtract(file, progress) {
     0.01,
     T("Mengukur gerakan ", "Measuring motion "),
     progress,
+    wtN,
   );
   anaState.who = { url: who, file };
   return { fr, dur, dg, tlog: { mode: "poomsae", ...tlog, enc } };
@@ -2456,6 +2496,11 @@ function pmTelemetry(fr, dur, opt) {
       e.potongan = 0;
     }
   }); // WT tidak menetapkan angka sudut/jarak: hanya catatan, tanpa potongan
+  // penilaian per gerakan (js/poomsae-wt.js): potongan -0.1 dari gerakan yang sudah dicocokkan dengan jurusnya.
+  // Catatan umum kuda-kuda/postur di atas tidak dipakai lagi karena sudah diukur lebih teliti di sana.
+  const wt = opt.wt && opt.wt.trust ? opt.wt : null;
+  if (wt)
+    for (let k = evs.length - 1; k >= 0; k--) if (["stance", "asym", "lean"].includes(evs[k].jenis)) evs.splice(k, 1);
   evs.sort((a, b) => a.t - b.t);
   const log = [];
   evs.forEach((e) => {
@@ -2463,6 +2508,23 @@ function pmTelemetry(fr, dur, opt) {
     if (!o) log.push(e);
     else if (e.potongan < o.potongan) Object.assign(o, e);
   });
+  if (wt) {
+    wt.ded.forEach((d) => {
+      if (!d.on) return;
+      const m = wt.rows.find((x) => x.no === d.no).m,
+        x = wtText(d, m);
+      log.push({
+        t: Math.round(d.t * 10) / 10,
+        gerakan: d.no,
+        jenis: wtJenis(d),
+        tingkat: "minor",
+        detail: wtName(m) + ": " + x.g + (x.s === x.g ? "" : " (" + x.s + ")"),
+        potongan: d.pts,
+        nilai: Math.round(d.val * 100) / 100,
+      });
+    });
+    log.sort((a, b) => a.t - b.t);
+  }
   const kneeMin = Math.round(
       q(
         rows.map((r) => Math.min(r.kL, r.kR)),
@@ -2597,7 +2659,9 @@ function pmTelemetry(fr, dur, opt) {
     kihap_waktu_detik: aud && aud.length ? aud.map((b) => Math.round(b.t * 10) / 10) : null,
     kihap_sinkron_dengan_gerakan: synced,
     aturan_penilaian: "WT Poomsae Competition Rules and Interpretation (Sept 2024) Pasal 16",
-    urutan_gerakan: "tidak diverifikasi (hanya kecepatan, bukan nama teknik)",
+    urutan_gerakan: wt
+      ? "dicocokkan otomatis dengan urutan resmi (" + wt.read + " dari " + wt.total + " gerakan terbaca)"
+      : "tidak diverifikasi (hanya kecepatan, bukan nama teknik)",
     ringkasan: {
       sudut_lutut_terendah_deg: kneeMin,
       kemiringan_badan_median_deg: leanMed,
@@ -2631,6 +2695,7 @@ function pmTelemetry(fr, dur, opt) {
   const telc = clean(tel);
   return {
     tel: telc,
+    wt: opt.wt || null,
     log,
     accuracy,
     pres,
@@ -2698,7 +2763,7 @@ function pmKihapLine(k) {
 function pmPickDrills(rep) {
   const sum = {};
   rep.log.forEach((e) => {
-    sum[e.jenis] = (sum[e.jenis] || 0) + Math.max(0.1, -e.potongan);
+    sum[e.jenis] = (sum[e.jenis] || 0) + Math.max(0.02, -e.potongan); // potongan nyata didahulukan dari catatan "obs."
   });
   const lis = Object.keys(sum)
     .sort((a, b) => sum[b] - sum[a])
@@ -2716,14 +2781,18 @@ const PM_TYPE = {
   stance: "Kuda-kuda",
   asym: "Simetri",
   lean: "Postur",
+  weight: "Beban",
+  hand: "Tangan",
+  kick: "Tendangan",
   sway: "Keseimbangan",
   tempo: "Tempo",
   dur: "Durasi",
 };
 function pmResultHtml(rep, o) {
+  const noAcc = rep.wt && !rep.wt.trust; // gerakan tidak cocok dengan jurusnya: Accuracy tidak bisa dinilai
   const p = rep.pres;
   const kp = (v, l, m) =>
-    `<div class="kpi"><strong>${v.toFixed(2)}</strong>${l} <span class="mu" style="font-size:11px">/ ${m}</span></div>`;
+    `<div class="kpi"><strong>${v === null ? "–" : v.toFixed(2)}</strong>${l} <span class="mu" style="font-size:11px">/ ${m}</span></div>`;
   const rows = rep.log.length
     ? rep.log
         .map(
@@ -2741,7 +2810,14 @@ function pmResultHtml(rep, o) {
   const ai = o.ai
     ? `<div style="white-space:pre-wrap;font-size:14px;line-height:1.55;margin-top:8px">${esc(o.ai)}</div>`
     : "";
-  return `<div class="sec"><h2>📊 ${esc(o.title)} <span class="pill">${T("Keyakinan", "Confidence")}: ${esc(rep.conf)}</span></h2><div class="kpis" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">${kp(rep.total, "Total", 10)}${kp(rep.accuracy, "Accuracy", 4)}${kp(rep.presentation, "Presentation", 6)}</div><div class="kpis" style="margin:0 0 12px;grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">${kp(p.speedPower, "Speed & Power", 2)}${kp(p.rhythmTempo, "Rhythm & Tempo", 2)}${kp(p.expression, "Expression", 2)}</div><p class="mu" style="margin:0 0 10px;font-size:13px">🗣️ Kihap: ${pmKihapLine(rep.kihap)}</p><h3 style="margin:14px 0 6px">${T("Log Kesalahan per Timestamp", "Error Log by Timestamp")}</h3><div style="overflow-x:auto"><table style="width:100%;font-size:13.5px"><thead><tr><th align="left">${T("Waktu", "Time")}</th><th align="left">${T("Gerakan", "Move")}</th><th align="left">${T("Kesalahan biomekanik", "Biomechanical error")}</th><th align="left">${T("Poin", "Pts")}</th></tr></thead><tbody>${rows}</tbody></table></div><p class="mu" style="font-size:12.5px;margin:6px 0 0">${T("Potongan resmi WT yang bisa dideteksi dari video: Kihap kurang/salah momen dan berhenti 3 dtk atau lebih. “obs.” = catatan biomekanik perkiraan tanpa potongan, karena WT tidak menetapkan angka sudut atau jarak. Kesalahan kuda-kuda dan gerakan tangan menurut pedoman resmi hanya bisa dinilai wasit.", "Official WT deductions detectable from video: missing/mistimed Kihap and stopping for 3 seconds or more. “obs.” = estimated biomechanical notes without deduction, because WT sets no angle or distance numbers. Stance and hand-movement mistakes per the official guidelines can only be judged by a referee.")}</p><h3 style="margin:16px 0 4px">${T("3 Drill Korektif Prioritas", "Top 3 Corrective Drills")}</h3>${dr}<div class="note" style="margin-top:10px">${T("Ini estimasi otomatis dari pose tubuh, bukan penilaian resmi. Urutan gerakan tidak diverifikasi, dan Ambang sudut, jeda, dan goyang adalah perkiraan internal, belum dikalibrasi ke standar WT. Kihap dideteksi dari lonjakan suara pendek di audio video. Arah pandangan hanya perkiraan dari posisi hidung dan telinga.", "This is an automatic estimate from body pose, not an official score. Move order is not verified, and Angle, pause and sway thresholds are internal estimates, not calibrated to WT standards. Kihap is detected from short loud bursts in the video audio. Gaze is only estimated from nose and ear positions.")}</div><p style="margin-top:12px"><button class="btn ghost" data-pm="${o.aiAct}" data-i="${o.i}" ${o.aiBusy ? "disabled" : ""}>${o.aiBusy ? "⏳ " + T("Menyusun laporan...", "Writing report...") : "🧑‍⚖️ " + T("Laporan Wasit AI (Cloud, hanya kirim angka JSON)", "AI Judge Report (Cloud, sends JSON numbers only)")}</button></p>${o.aiErr ? `<span class="pill warn">${esc(o.aiErr)}</span>` : ""}${ai}</div>`;
+  return `<div class="sec"><h2>📊 ${esc(o.title)} <span class="pill">${T("Keyakinan", "Confidence")}: ${esc(rep.conf)}</span></h2><div class="kpis" style="margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">${kp(noAcc ? null : rep.total, "Total", 10)}${kp(noAcc ? null : rep.accuracy, "Accuracy", 4)}${kp(rep.presentation, "Presentation", 6)}</div><div class="kpis" style="margin:0 0 12px;grid-template-columns:repeat(auto-fit,minmax(110px,1fr))">${kp(p.speedPower, "Speed & Power", 2)}${kp(p.rhythmTempo, "Rhythm & Tempo", 2)}${kp(p.expression, "Expression", 2)}</div><p class="mu" style="margin:0 0 10px;font-size:13px">🗣️ Kihap: ${pmKihapLine(rep.kihap)}</p>${wtHtml(rep)}<details class="ux-more"${rep.wt && rep.wt.trust ? "" : " open"}><summary>${T("Log Kesalahan per Timestamp", "Error Log by Timestamp")}</summary><div style="overflow-x:auto"><table style="width:100%;font-size:13.5px"><thead><tr><th align="left">${T("Waktu", "Time")}</th><th align="left">${T("Gerakan", "Move")}</th><th align="left">${T("Kesalahan biomekanik", "Biomechanical error")}</th><th align="left">${T("Poin", "Pts")}</th></tr></thead><tbody>${rows}</tbody></table></div><p class="mu" style="font-size:12.5px;margin:6px 0 0">${T("“obs.” = catatan perkiraan tanpa potongan. Kihap kurang/salah momen dan berhenti 3 dtk atau lebih dipotong −0,3 sesuai Pasal 16.", "“obs.” = estimated note without deduction. Missing/mistimed Kihap and stops of 3 s or more cost −0.3 per Article 16.")}</p></details><h3 style="margin:16px 0 4px">${T("3 Drill Korektif Prioritas", "Top 3 Corrective Drills")}</h3>${dr}<div class="note" style="margin-top:10px">${T("Ini estimasi AI untuk latihan, bukan penilaian resmi; keputusan tetap di pelatih atau wasit. Panjang kuda-kuda dan pembagian beban mengacu angka pedoman WT dengan toleransi. Sudut lutut, tinggi tangan, dan tinggi tendangan memakai batas aplikasi karena WT tidak menetapkan angkanya. Beban hanya dinilai saat kuda-kuda terlihat dari samping. Pandangan mata, tenaga, dan bentuk kepalan belum bisa dinilai.", "This is an AI estimate for training, not an official score; the coach or judge decides. Stance length and weight distribution follow WT guideline figures with tolerance. Knee angles, hand height and kick height use app limits because WT sets no numbers for them. Weight is judged only when the stance is seen from the side. Eye focus, power and fist shape cannot be judged yet.")}</div><p style="margin-top:12px"><button class="btn ghost" data-pm="${o.aiAct}" data-i="${o.i}" ${o.aiBusy ? "disabled" : ""}>${o.aiBusy ? "⏳ " + T("Menyusun laporan...", "Writing report...") : "🧑‍⚖️ " + T("Laporan Wasit AI (Cloud, hanya kirim angka JSON)", "AI Judge Report (Cloud, sends JSON numbers only)")}</button></p>${o.aiErr ? `<span class="pill warn">${esc(o.aiErr)}</span>` : ""}${ai}</div>`;
+}
+// Hitung ulang nilai setelah pelatih mencoret / memakai lagi satu potongan
+function wtRecount() {
+  const c = pmState.cache;
+  if (!c || !pmState.rep || !pmState.rep.wt) return;
+  pmState.rep = pmTelemetry(c.fr, c.dur, { ...pmOpts(c.audio), wt: pmState.rep.wt });
+  pmState.ai = ""; // laporan AI lama memakai nilai sebelum koreksi
 }
 const pmToFive = (t) => Math.max(1, Math.min(5, Math.round(t / 2)));
 async function pmSaveEval(items) {
@@ -2904,11 +2980,24 @@ async function pmRun() {
     try {
       pmState.rep = pmTelemetry(c.fr, c.dur, { ...pmOpts(c.audio), diag: { dg: c.dg } });
       lg(true, null, pmState.rep.tel.frame_terdeteksi_persen / 100);
+      if (wtHas(pmState.jurus)) {
+        pmState.msg = T("Mencocokkan gerakan dengan " + pmState.jurus + "...", "Matching moves to " + pmState.jurus + "...");
+        anaSay(pmState.msg);
+        const k = pmState.jurus + "|" + pmState.ctx;
+        if (!c.wt || c.wtKey !== k) {
+          c.wt = await wtRun(file, c.fr, c.dur, pmState.jurus, pmState.ctx, (m) => {
+            pmState.msg = m;
+            anaSay(m);
+          });
+          c.wtKey = k;
+        }
+        if (c.wt) pmState.rep = pmTelemetry(c.fr, c.dur, { ...pmOpts(c.audio), wt: c.wt });
+      }
     } catch (e) {
       lg(false, e, e.lowValid);
       throw e;
     }
-    if (!free) await pmAutoSave([{ st, rep: pmState.rep }]);
+    if (!free && !(pmState.rep.wt && !pmState.rep.wt.trust)) await pmAutoSave([{ st, rep: pmState.rep }]);
   } catch (err) {
     pmState.err = err.message || String(err);
   }
@@ -3281,8 +3370,8 @@ function uxViewHint(mode, v) {
 const UX_HELP = {
   poomsae: [
     "Poomsae",
-    "Aturan World Taekwondo (Pasal 16): Accuracy 4.00 dan Presentation 6.00, termasuk Kihap dan berhenti ≥3 detik.",
-    "World Taekwondo rules (Art. 16): Accuracy 4.00 and Presentation 6.00, including Kihap and stops of 3+ seconds.",
+    "Standar World Taekwondo: Accuracy 4.00 + Presentation 6.00. Taegeuk 1–8 dinilai per gerakan, tiap potongan ada frame buktinya.",
+    "World Taekwondo standard: Accuracy 4.00 + Presentation 6.00. Taegeuk 1–8 are scored move by move, each deduction with its frame.",
   ],
   kyorugi: [
     "Kyorugi",
@@ -3376,7 +3465,7 @@ V.ana = () => {
   // 2. video / kamera
   const s2 = live
     ? liveCardHtml()
-    : `<div class="sec"><div class="ux-step"><i>2</i>${T("Video", "Video")}</div><label class="upl ${anaState.file ? "on" : ""}" for="anaFile"><span style="font-size:26px">${anaState.file ? "✅" : "📁"}</span><span style="min-width:0"><span style="display:block;overflow-wrap:anywhere">${anaState.file ? esc(anaState.file.name) : T("Ketuk untuk memilih video", "Tap to choose a video")}</span><span class="mu" style="display:block;font-size:12.5px;font-weight:400">${anaState.file ? T("Ketuk untuk mengganti", "Tap to change") : T("Kamera diam, seluruh badan terlihat, 10–30 detik. Rekam dengan suara untuk Kihap.", "Steady camera, full body visible, 10–30 s. Record with sound for Kihap.")}</span></span><input id="anaFile" type="file" accept="video/*" ${lock}></label></div>`;
+    : `<div class="sec"><div class="ux-step"><i>2</i>${T("Video", "Video")}</div><label class="upl ${anaState.file ? "on" : ""}" for="anaFile"><span style="font-size:26px">${anaState.file ? "✅" : "📁"}</span><span style="min-width:0"><span style="display:block;overflow-wrap:anywhere">${anaState.file ? esc(anaState.file.name) : T("Ketuk untuk memilih video", "Tap to choose a video")}</span><span class="mu" style="display:block;font-size:12.5px;font-weight:400">${anaState.file ? T("Ketuk untuk mengganti", "Tap to change") : isP ? T("Satu jurus penuh. HP di tripod, jarak 3–5 m, kepala sampai kaki selalu masuk layar. Rekam dengan suara untuk Kihap.", "One full form. Phone on a tripod, 3–5 m away, head to feet always in frame. Record with sound for Kihap.") : T("Kamera diam, seluruh badan terlihat, 10–30 detik. Rekam dengan suara untuk Kihap.", "Steady camera, full body visible, 10–30 s. Record with sound for Kihap.")}</span></span><input id="anaFile" type="file" accept="video/*" ${lock}></label></div>`;
   // 3. peserta
   const s3 = live
     ? ""
@@ -4535,6 +4624,34 @@ document.addEventListener(
       }
       draw();
       return;
+    }
+    if (a === "wtGo") {
+      const el = document.getElementById("wt-" + b.dataset.i);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (a === "wtTog") {
+      const w = pmState.rep && pmState.rep.wt,
+        d = w && w.ded.find((x) => x.id === +b.dataset.i);
+      if (!d || pmState.busy) return;
+      d.on = !d.on;
+      w.dirty = true;
+      wtRecount();
+      return draw();
+    }
+    if (a === "wtSave") {
+      const sv = pmState.saved,
+        w = pmState.rep && pmState.rep.wt;
+      if (!sv || !w || !st) return;
+      try {
+        await aiEvalUndo(sv, sv.undo);
+        pmState.saved = await pmSaveEval([{ st: S.find((x) => x.id === sv.undo[0].sid) || st, rep: pmState.rep }]);
+        w.dirty = false;
+        toast(T("Nilai hasil koreksi disimpan", "Corrected score saved"));
+      } catch (err) {
+        toast(T("Gagal menyimpan: ", "Save failed: ") + (err.message || err));
+      }
+      return draw();
     }
     if (a === "copyN") {
       const it = pmState.multi && pmState.multi[+b.dataset.i];
